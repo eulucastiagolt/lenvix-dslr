@@ -13,7 +13,32 @@
 
 use crate::core::{config::*, settings, stream, transform::{self, Transform}, yuv};
 use crossbeam_channel::{bounded, Receiver, Sender};
-use gphoto2::{list::CameraDescriptor, widget::Widget, Camera, Context};
+use gphoto2::{error::ErrorKind, list::CameraDescriptor, widget::Widget};
+
+struct Context {
+    gphoto: gphoto2::Context,
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+    canon: Option<std::rc::Rc<super::edsdk::Sdk>>,
+}
+
+enum Camera {
+    Gphoto(gphoto2::Camera),
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+    Canon(super::edsdk::Session),
+}
+
+impl Camera {
+    fn preview(&self, context: &Context) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Gphoto(camera) => camera.capture_preview().wait()
+                .and_then(|file| file.get_data(&context.gphoto).wait())
+                .map(Vec::from)
+                .map_err(|error| error.to_string()),
+            #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+            Self::Canon(camera) => camera.preview(),
+        }
+    }
+}
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::{AtomicBool, Ordering}},
@@ -44,6 +69,7 @@ pub enum EngineCmd {
     SetZoom(f32),
     SetZoomPos { x: Option<i16>, y: Option<i16> },
     SetOutSize(Option<(u32, u32)>),
+    SetWebcamSize(Option<(u32, u32)>),
     SetLiveView(bool),
     SetVideoDevice(u32),
     CreateNewVideoDevice,
@@ -85,7 +111,13 @@ pub enum EngineEv {
     Frame { w: u32, h: u32, rgba: Vec<u8>, measured_fps: f64 },
     /// estatísticas de stream quando a entrega de frames para a GUI está suspensa
     StreamStats { measured_fps: f64 },
+    VideoSizes {
+        source: Option<(u32, u32)>,
+        active: Option<(u32, u32)>,
+        next: (u32, u32),
+    },
     CameraOpened { model: String },
+    CameraConnectionFailed(String),
     CamerasList { cameras: Vec<(String, String)>, active: (String, String) },
     PreviewLost(String),
     WebcamStatus { on: bool, path: Option<String>, card: Option<String>, error: Option<String> },
@@ -112,6 +144,7 @@ pub enum EngineEv {
         pan_x: i16,
         pan_y: i16,
         out: Option<(u32, u32)>,
+        webcam_out: Option<(u32, u32)>,
         autoconnect: bool,
         video_device: u32,
         liveview: bool,
@@ -157,12 +190,18 @@ pub struct CameraEngine {
     stopping: Arc<AtomicBool>,
 }
 
+fn webcam_size(output: Option<(u32, u32)>) -> (u32, u32) {
+    let (w, h) = output.unwrap_or((1920, 1080));
+    (w & !1, h & !1)
+}
+
 impl CameraEngine {
     /// Spawna a thread da câmera. Erros de setup chegam como `EngineEv::Fatal`.
     pub fn spawn() -> Self {
         Self::spawn_inner(None, None)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn spawn_with_authentication(result: Result<(), String>) -> Self {
         Self::spawn_inner(Some(result), None)
     }
@@ -180,9 +219,12 @@ impl CameraEngine {
         let handle = thread::Builder::new()
             .name("core-camera".into())
             .spawn(move || {
+                #[cfg(target_os = "linux")]
                 if let Some(result) = authentication {
                     stream::set_authorization(result, worker_stopping);
                 }
+                #[cfg(not(target_os = "linux"))]
+                let _ = (authentication, worker_stopping);
                 if let Err(e) = run(&ev_tx, &cmd_rx, headless) {
                     crate::core::log::log("ERROR", &format!("FATAL: {e}"));
                     let _ = ev_tx.send_timeout(EngineEv::Fatal(e), Duration::from_secs(2));
@@ -388,8 +430,13 @@ fn restart_writer(
 fn push_yuyv(
     writer: &mut stream::LoopbackWriter,
     ev_tx: &Sender<EngineEv>,
+    fps: u32,
     yuyv: &[u8],
 ) -> bool {
+    #[cfg(windows)]
+    writer.set_fps(fps);
+    #[cfg(not(windows))]
+    let _ = fps;
     if let Err(e) = writer.write_frame(yuyv) {
         let e = format!("webcam interrompida: {e}");
         crate::core::log::log("ERROR", &e);
@@ -406,11 +453,23 @@ fn push_yuyv(
 
 /// Lista câmeras disponíveis via libgphoto2
 fn scan_cameras(context: &Context) -> Result<Vec<(String, String)>, String> {
-    context
+    let mut list = Vec::new();
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+    if let Some(sdk) = &context.canon {
+        match sdk.list() {
+            Ok(cameras) => list.extend(cameras),
+            Err(error) => super::log::log("WARN", &error),
+        }
+    }
+    let detected = context.gphoto
         .list_cameras()
-        .wait()
-        .map(|l| l.map(|d| (d.model, d.port)).collect())
-        .map_err(|e| format!("list_cameras: {e}"))
+        .wait();
+    match detected {
+        Ok(cameras) => list.extend(cameras.map(|d| (d.model, d.port))),
+        Err(error) if list.is_empty() => return Err(format!("list_cameras: {error}")),
+        Err(error) => super::log::log("WARN", &error.to_string()),
+    }
+    Ok(list)
 }
 
 /// Conecta à câmera indicada em `target` (ou 1.ª disponível se None).
@@ -426,7 +485,7 @@ fn connect_camera(
         list.first().cloned()
     };
     let Some((model, port)) = chosen.or_else(|| list.first().cloned()) else { return Ok(None) };
-    let camera = open_desc(context, &model, &port)?;
+    let (camera, config) = open_desc(context, &model, &port)?;
     send(ev_tx, EngineEv::CamerasList {
         cameras: list,
         active: (model.clone(), port.clone()),
@@ -434,19 +493,49 @@ fn connect_camera(
     send(ev_tx, EngineEv::CameraOpened { model: model.clone() });
     send(ev_tx, EngineEv::Connected(true));
     send(ev_tx, EngineEv::LiveViewStatus(false));
+    send_tree(config, ev_tx);
     Ok(Some((camera, model, port)))
 }
 
-fn open_desc(context: &Context, model: &str, port: &str) -> Result<Camera, String> {
-    let camera = context
+fn open_desc(
+    context: &Context,
+    model: &str,
+    port: &str,
+) -> Result<(Camera, gphoto2::Result<Vec<CfgNode>>), String> {
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+    if port.starts_with("edsdk:") {
+        let sdk = context.canon.as_ref().ok_or("EDSDK indisponível")?;
+        let camera = sdk.open(model, port)?;
+        let config = camera.config();
+        super::log::log("INFO", &format!("EDSDK: {model} [{port}]"));
+        return Ok((Camera::Canon(camera), Ok(config)));
+    }
+    let camera = context.gphoto
         .get_camera(&CameraDescriptor {
             model: model.to_string(),
             port: port.to_string(),
         })
         .wait()
-        .map_err(|e| format!("abrir {model}: {e}"))?;
+        .map_err(|error| camera_connection_error(model, &error))?;
+    let camera = Camera::Gphoto(camera);
+    let config = read_tree(&camera);
+    if let Err(error) = &config
+        && matches!(error.kind(), ErrorKind::IoUsbClaim | ErrorKind::IoUsbFind | ErrorKind::IoLock)
+    {
+        return Err(camera_connection_error(model, error));
+    }
     crate::core::log::log("INFO", &format!("câmera aberta: {model} [{port}]"));
-    Ok(camera)
+    Ok((camera, config))
+}
+
+fn camera_connection_error(model: &str, error: &gphoto2::Error) -> String {
+    if cfg!(windows) && error.kind() == ErrorKind::IoUsbClaim {
+        return super::i18n::trf(
+            "Could not access {model} over USB. Close other camera apps and verify that the camera uses a libusb-compatible driver such as WinUSB.",
+            &[("model", model.to_owned())],
+        );
+    }
+    format!("{model}: {error}")
 }
 
 // ===============================================================================
@@ -454,7 +543,14 @@ fn open_desc(context: &Context, model: &str, port: &str) -> Result<Camera, Strin
 #[allow(clippy::too_many_lines)]
 fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<(u32, u32)>) -> Result<(), String> {
     crate::core::log::log("INFO", "engine iniciada (standby — câmera sob demanda)");
-    let context = Context::new().map_err(|e| format!("Context::new: {e}"))?;
+    let context = Context {
+        gphoto: gphoto2::Context::new().map_err(|e| format!("Context::new: {e}"))?,
+        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+        canon: super::edsdk::Sdk::discover().unwrap_or_else(|error| {
+            super::log::log("WARN", &error);
+            None
+        }),
+    };
 
     // estado persistido (settings.conf): aplica antes de qualquer conexão
     let mut saved = settings::load();
@@ -465,13 +561,23 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
         saved.fps = fps.max(1);
     }
     let mut target_fps = saved.fps;
-    let mut webcam_on = saved.webcam;
+    let mut webcam_on = cfg!(any(windows, target_os = "linux")) && saved.webcam;
     let mut mirror = saved.mirror;
     let mut transf = Transform {
         zoom: saved.zoom,
         pan_x: saved.pan_x,
         pan_y: saved.pan_y,
         out: saved.out,
+    };
+    let mut webcam_out = saved.webcam_out;
+    let mut active_size = webcam_size(webcam_out.or(transf.out));
+    let mut last_sizes = None;
+    let mut report_sizes = |source, active, next| {
+        let sizes = (source, active, next);
+        if last_sizes != Some(sizes) {
+            send(ev_tx, EngineEv::VideoSizes { source, active, next });
+            last_sizes = Some(sizes);
+        }
     };
     let mut autoconnect = saved.autoconnect;
     let mut video_device = saved.video_device;
@@ -542,6 +648,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
     let mut keep_in_background = saved.keep_in_background;
     let mut gui_preview_active = headless.is_none();
     let mut yuyv_buf: Vec<u8> = Vec::new();
+    let mut fitted_rgb = Vec::new();
 
     let mut vb_config = crate::core::segmentation::VirtualBackgroundConfig {
         mode: {
@@ -565,6 +672,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
         pan_x: transf.pan_x,
         pan_y: transf.pan_y,
         out: transf.out,
+        webcam_out,
         autoconnect,
         video_device,
         liveview: liveview_on,
@@ -594,6 +702,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 pan_x: transf.pan_x,
                 pan_y: transf.pan_y,
                 out: transf.out,
+                webcam_out,
                 autoconnect,
                 video_device,
                 audio_source: audio_source.clone(),
@@ -620,6 +729,10 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
 
     let mut pending_cmd = None;
     loop {
+        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+        if let Some(sdk) = &context.canon {
+            sdk.poll();
+        }
         // —— comandos (GUI/tray) ————————————————————————————————————————
         while let Some(cmd) = pending_cmd.take().or_else(|| cmd_rx.try_recv().ok()) {
             match cmd {
@@ -645,6 +758,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                     last_fmt_warn = None;
                     match (&on, &mut writer) {
                         (true, None) => {
+                            active_size = webcam_size(webcam_out.or(transf.out));
                             let label = conn
                                 .as_ref()
                                 .map(|(m, _)| card_label(m))
@@ -702,6 +816,17 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                             crate::core::log::log("WARN", "Live View não desliga durante a gravação — pare a gravação primeiro");
                             send(ev_tx, EngineEv::PreviewLost(super::i18n::tr("stop the recording before turning off Live View")));
                             send(ev_tx, EngineEv::LiveViewStatus(true));
+                            continue;
+                        }
+                        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+                        if let Camera::Canon(session) = c {
+                            if let Err(error) = session.live(on) {
+                                send(ev_tx, EngineEv::PreviewLost(error));
+                                continue;
+                            }
+                            liveview_on = on;
+                            standby = None;
+                            send(ev_tx, EngineEv::LiveViewStatus(on));
                             continue;
                         }
                         liveview_on = on;
@@ -768,15 +893,13 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                                 selected_target = Some((model, port));
                                 cam_errs = 0;
                                 liveview_on = false;
-                                send(ev_tx, EngineEv::LiveViewStatus(false));
-                                push_tree(cam.as_ref().unwrap(), ev_tx);
                             }
-                            Ok(None) => send(ev_tx, EngineEv::PreviewLost(
+                            Ok(None) => send(ev_tx, EngineEv::CameraConnectionFailed(
                                 super::i18n::tr("no camera detected — plug in via USB and click Connect"),
                             )),
                             Err(e) => {
                                 crate::core::log::log("WARN", &format!("conectar: {e}"));
-                                send(ev_tx, EngineEv::PreviewLost(e));
+                                send(ev_tx, EngineEv::CameraConnectionFailed(e));
                             }
                         }
                     } else if !do_connect && cam.is_some() {
@@ -810,19 +933,19 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                         liveview_on = false;
                         send(ev_tx, EngineEv::LiveViewStatus(false));
                         match open_desc(&context, &model, &port) {
-                            Ok(c) => {
+                            Ok((c, config)) => {
                                 conn = Some((model.clone(), port));
                                 cam = Some(c);
                                 cam_errs = 0;
                                 send(ev_tx, EngineEv::CameraOpened { model });
                                 send(ev_tx, EngineEv::Connected(true));
-                                push_tree(cam.as_ref().unwrap(), ev_tx);
+                                send_tree(config, ev_tx);
                             }
                             Err(e) => {
                                 conn = None;
                                 crate::core::log::log("WARN", &format!("reselect {model}: {e}"));
                                 send(ev_tx, EngineEv::Connected(false));
-                                send(ev_tx, EngineEv::PreviewLost(e));
+                                send(ev_tx, EngineEv::CameraConnectionFailed(e));
                             }
                         }
                     }
@@ -919,20 +1042,12 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 }
                 EngineCmd::SetOutSize(out) => {
                     transf.out = out;
+                    standby = None;
                     save_st(true, &current_settings!());
-                    standby = None; // limpa cache de frame standby para regenerar
-                    last_fmt_warn = None;
-                    crate::core::log::log(
-                        "INFO",
-                        &format!("saída webcam (fake): {}", match out {
-                            Some((w, h)) => format!("{w}×{h}"),
-                            None => "nativa".into(),
-                        }),
-                    );
-                    // Reinicia a webcam virtual sozinho para aplicar o novo formato imediatamente
-                    if writer.is_some() {
-                        restart_writer(&mut writer, ev_tx, video_device, "troca de resolução fake");
-                    }
+                }
+                EngineCmd::SetWebcamSize(size) => {
+                    webcam_out = size;
+                    save_st(true, &current_settings!());
                 }
                 EngineCmd::SetAutostart(v) => {
                     autoconnect = v;
@@ -1035,6 +1150,15 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                     // live view desligado = pipeline parado (nada é gravado):
                     // liga sozinho ao iniciar a gravação e restaura ao parar
                     if !liveview_on {
+                        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+                        if let Some(Camera::Canon(session)) = &cam
+                            && let Err(error) = session.live(true)
+                        {
+                            send(ev_tx, EngineEv::RecordingDone {
+                                path: None, duration_secs: 0, size_bytes: 0, error: Some(error),
+                            });
+                            continue;
+                        }
                         lv_for_rec = true;
                         liveview_on = true;
                         standby = None;
@@ -1056,6 +1180,14 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                             recorder = Some(rec);
                         }
                         Err(e) => {
+                            if lv_for_rec {
+                                lv_for_rec = false;
+                                liveview_on = false;
+                                if let Some(camera) = &cam {
+                                    set_camera_viewfinder(camera, false);
+                                }
+                                send(ev_tx, EngineEv::LiveViewStatus(false));
+                            }
                             crate::core::log::log("ERROR", &format!("start_recording: {e}"));
                             send(ev_tx, EngineEv::RecordingDone {
                                 path: None,
@@ -1151,14 +1283,16 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                                     liveview_on = headless.is_some();
                                     if liveview_on {
                                         set_camera_viewfinder(cam.as_ref().unwrap(), true);
+                                        send(ev_tx, EngineEv::LiveViewStatus(true));
                                     }
-                                    send(ev_tx, EngineEv::LiveViewStatus(liveview_on));
-                                    push_tree(cam.as_ref().unwrap(), ev_tx);
                                     continue;
                                 }
                                 Ok(None) => {}
                                 Err(e) => {
                                     crate::core::log::log("DEBUG", &format!("autoconnect: {e}"));
+                                    if changed {
+                                        send(ev_tx, EngineEv::CameraConnectionFailed(e));
+                                    }
                                 }
                             }
                         }
@@ -1171,14 +1305,13 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
 
             let t0 = Instant::now();
             // standby: dims fake escolhidas > fallback 1080p (16:9 sempre!)
-            let want = transf.out.unwrap_or((1920, 1080));
-            let want = (want.0 & !1, want.1 & !1);
+            let want = webcam_size(transf.out);
             let eff = if writer.is_some() {
                 resolve_out(
                     &mut writer,
                     &mut video_device,
                     &mut conflicted_devices,
-                    want,
+                    active_size,
                     &mut last_fmt_warn,
                     ev_tx,
                     headless.is_some(),
@@ -1195,13 +1328,8 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 let yuyv = if eff == want {
                     yuv::rgb_to_yuyv(&rgb, want.0, want.1)
                 } else {
-                    let (_, _, eff_rgb) = transform::apply(
-                        &rgb,
-                        want.0,
-                        want.1,
-                        &Transform { zoom: 1.0, pan_x: 0, pan_y: 0, out: Some(eff) },
-                    );
-                    yuv::rgb_to_yuyv(&eff_rgb, eff.0, eff.1)
+                    transform::fit_into(&rgb, want, eff, &mut fitted_rgb);
+                    yuv::rgb_to_yuyv(&fitted_rgb, eff.0, eff.1)
                 };
                 standby = Some(StandbyCache {
                     w: want.0,
@@ -1212,11 +1340,12 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 });
             }
 
+            report_sizes(None, writer.as_ref().map(|wr| wr.dims()), webcam_size(webcam_out.or(transf.out)));
             let cache = standby.as_ref().unwrap();
 
             // 1. Alimenta o loopback (se webcam ligada)
             let dead = if let Some(wr) = writer.as_mut() {
-                push_yuyv(wr, ev_tx, &cache.yuyv)
+                push_yuyv(wr, ev_tx, target_fps, &cache.yuyv)
             } else {
                 false
             };
@@ -1232,6 +1361,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
             }
 
             if dead {
+                webcam_on = false;
                 writer = None;
                 standby = None;
             }
@@ -1260,7 +1390,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
 
         let c = cam.as_ref().expect("cam presente aqui");
         let t0 = Instant::now();
-        let jpeg = match c.capture_preview().wait().and_then(|f| f.get_data(&context).wait()) {
+        let jpeg = match c.preview(&context) {
             Ok(d) => d,
             Err(e) => {
                 cam_errs += 1;
@@ -1350,7 +1480,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                         &mut writer,
                         &mut video_device,
                         &mut conflicted_devices,
-                        (w, h),
+                        active_size,
                         &mut last_fmt_warn,
                         ev_tx,
                         headless.is_some(),
@@ -1359,19 +1489,21 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                         if eff == (w, h) {
                             yuv::rgb_to_yuyv_into(&rgb, w, h, &mut yuyv_buf);
                         } else {
-                            let (_, _, eff_rgb) = transform::apply(
-                                &rgb,
-                                w,
-                                h,
-                                &Transform { zoom: 1.0, pan_x: 0, pan_y: 0, out: Some(eff) },
-                            );
-                            yuv::rgb_to_yuyv_into(&eff_rgb, eff.0, eff.1, &mut yuyv_buf);
-                        };
-                        if push_yuyv(wr, ev_tx, &yuyv_buf) {
+                            transform::fit_into(&rgb, (w, h), eff, &mut fitted_rgb);
+                            yuv::rgb_to_yuyv_into(&fitted_rgb, eff.0, eff.1, &mut yuyv_buf);
+                        }
+                        if push_yuyv(wr, ev_tx, target_fps, &yuyv_buf) {
+                            webcam_on = false;
                             writer = None;
                         }
                     }
                 }
+
+                report_sizes(
+                    Some((w0, h0)),
+                    writer.as_ref().map(|wr| wr.dims()),
+                    webcam_size(webcam_out.or(transf.out)),
+                );
 
                 // 5. fps real (janela móvel de 2s)
                 let now = Instant::now();
@@ -1440,9 +1572,21 @@ fn pause_busy_ms(base: u64, attempt: u32) {
 
 /// Lê a árvore de config atual e empurra para a GUI
 fn push_tree(cam: &Camera, ev_tx: &Sender<EngineEv>) {
-    match cam.config().wait() {
-        Ok(root) => {
-            let nodes: Vec<CfgNode> = root.children_iter().map(|w| snapshot_node(&w, "")).collect();
+    send_tree(read_tree(cam), ev_tx);
+}
+
+fn read_tree(cam: &Camera) -> gphoto2::Result<Vec<CfgNode>> {
+    let cam = match cam {
+        Camera::Gphoto(camera) => camera,
+        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+        Camera::Canon(camera) => return Ok(camera.config()),
+    };
+    cam.config().wait().map(|root| root.children_iter().map(|w| snapshot_node(&w, "")).collect())
+}
+
+fn send_tree(config: gphoto2::Result<Vec<CfgNode>>, ev_tx: &Sender<EngineEv>) {
+    match config {
+        Ok(nodes) => {
             crate::core::log::log("DEBUG", &format!("tree re-enviada ({} na raiz)", nodes.len()));
             send(ev_tx, EngineEv::ConfigTree(nodes));
         }
@@ -1510,6 +1654,11 @@ fn snapshot_node(w: &Widget, path: &str) -> CfgNode {
 /// Aplica valor (string → tipo) ao widget `name` e envia à câmera.
 /// `__press__` = clicar Button (foco etc.)
 fn apply_config(cam: &Camera, name: &str, value: &str) -> Result<(), String> {
+    let cam = match cam {
+        Camera::Gphoto(camera) => camera,
+        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+        Camera::Canon(camera) => return camera.apply(name, value),
+    };
     let root = cam.config().wait().map_err(|e| format!("get_config: {e}"))?;
     let w = find_widget(&root, name)
         .ok_or_else(|| format!("widget {name:?} não encontrado na tree"))?;
@@ -1574,6 +1723,16 @@ fn find_widget_recursive(w: Widget, target_name: &str) -> Option<Widget> {
 /// Quando `on == false`, desativa o viewfinder, descendo o espelho e fechando o obturador.
 /// Quando `on == true`, abre o visor para transmissão de preview.
 fn set_camera_viewfinder(cam: &Camera, on: bool) {
+    let cam = match cam {
+        Camera::Gphoto(camera) => camera,
+        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+        Camera::Canon(camera) => {
+            if let Err(error) = camera.live(on) {
+                super::log::log("WARN", &error);
+            }
+            return;
+        }
+    };
     let Ok(root) = cam.config().wait() else { return; };
     let targets = ["actions/viewfinder", "viewfinder", "eosviewfinder", "settings/viewfinder"];
     for target in targets {
@@ -1621,6 +1780,21 @@ fn set_camera_viewfinder(cam: &Camera, on: bool) {
 /// Canon USB: capture_image rejeita se o preview está "no ar" ("I/O in progress")
 /// → pausa única antes de 1 tentativa (retry dispara fotos duplicadas!).
 fn capture_photo(cam: &Camera, ev_tx: &Sender<EngineEv>) {
+    let cam = match cam {
+        Camera::Gphoto(camera) => camera,
+        #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+        Camera::Canon(camera) => {
+            send(ev_tx, EngineEv::CaptureBusy);
+            let event = match camera.capture(&session_dir()) {
+                Ok(path) => EngineEv::CaptureDone {
+                    path: Some(path.to_string_lossy().into_owned()), error: None,
+                },
+                Err(error) => EngineEv::CaptureDone { path: None, error: Some(error) },
+            };
+            send(ev_tx, event);
+            return;
+        }
+    };
     crate::core::log::log("INFO", "captura iniciada");
     send(ev_tx, EngineEv::CaptureBusy);
     std::thread::sleep(Duration::from_millis(900));
@@ -1678,6 +1852,7 @@ fn capture_photo(cam: &Camera, ev_tx: &Sender<EngineEv>) {
 }
 
 /// Pasta da sessão local (downloads de captura): ~/Imagens/Lenvix
+#[cfg(not(windows))]
 pub fn session_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     let pics = std::process::Command::new("xdg-user-dir")
@@ -1689,6 +1864,13 @@ pub fn session_dir() -> PathBuf {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| format!("{home}/Imagens"));
     std::path::PathBuf::from(pics).join("Lenvix")
+}
+
+#[cfg(windows)]
+pub fn session_dir() -> PathBuf {
+    gtk4::glib::user_special_dir(gtk4::glib::UserDirectory::Pictures)
+        .unwrap_or_else(super::settings::dir)
+        .join("Lenvix")
 }
 
 fn send(ev_tx: &Sender<EngineEv>, ev: EngineEv) {

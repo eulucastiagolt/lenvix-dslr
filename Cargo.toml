@@ -1,8 +1,8 @@
 [package]
 name = "lenvix"
-version = "1.0.2"
+version = "1.0.13"
 edition = "2024"
-description = "DSLR/mirrorless live preview + camera controls + virtual webcam (Linux)"
+description = "DSLR/mirrorless live preview and camera controls with virtual webcam on Linux"
 default-run = "lenvix"
 
 [dependencies]
@@ -10,14 +10,19 @@ gphoto2 = "3.4.1"
 gtk4 = { version = "0.11.5", features = ["v4_12"] }
 zune-jpeg = "0.5"
 crossbeam-channel = "0.5.17"
-ksni = { version = "0.3.7", features = ["blocking"] }
 gettext = "0.4.0"
 tract-onnx = "0.23.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rayon = "1.12"
-libc = "0.2"
 libloading = "0.8"
 tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.7", features = ["blocking"] }
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Memory", "Win32_System_Registry", "Win32_Security"] }
 
 [profile.release]
 lto = "thin"

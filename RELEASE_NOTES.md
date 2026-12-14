@@ -1,34 +1,43 @@
-# Lenvix v1.0.2 — Release Notes
+# Lenvix v1.0.13 — Release Notes
 
-Lenvix 1.0.2 fixes the AppImage webcam authorization flow when the virtual device needs to be set up, including on the first launch after a reboot.
+Lenvix 1.0.13 supports private Windows ZIP and Linux AppImage builds with the Canon runtime. Use `--status` to verify its location. Public builds keep libgphoto2 and optional external SDK detection.
 
-- The virtual webcam authorization dialog opens in front of the Lenvix window. The interface shows when setup starts, waits for authorization, or needs another action.
+Lenvix 1.0.12 detects the official Canon EDSDK 13.21.10 package in the Linux Documents directory on x86-64. The SDK remains optional. Linux camera operation is pending hardware testing.
+
+Lenvix 1.0.10 separates camera input, processing size and virtual output on Windows and Linux. Adjust processing during streaming. Device size changes apply at the next activation. Native processing now persists across restarts.
+
+- Run `bun dev` in PowerShell to build and launch using the MSYS2 UCRT64 toolchain.
+- Lenvix verifies USB access before enabling capture and Live View. If the USB interface is unavailable, the app displays the connection error.
 - Run `lenvix --device 9 --fps 30` to stream without a desktop interface using a prepared `v4l2loopback` device. Use `lenvix --status` to check the kernel module and device.
 
 ## 📦 Downloads & Installation
 
+### Windows x64 (preview)
+
+Extract `Lenvix-v1.0.13-windows-x86_64.zip` and open `bin\lenvix.exe`. Run Install-Camera.cmd once to register the included camera for your user.
+
 ### 🐧 AppImage (Universal Linux)
 Portable binary that runs on almost any modern Linux distribution:
 ```bash
-chmod +x Lenvix-1.0.2-x86_64.AppImage
-./Lenvix-1.0.2-x86_64.AppImage
+chmod +x Lenvix-1.0.13-x86_64.AppImage
+./Lenvix-1.0.13-x86_64.AppImage
 ```
 
 ### 📦 Debian / Ubuntu / Linux Mint (`.deb`)
 ```bash
-sudo apt install ./lenvix_1.0.2_amd64.deb
+sudo apt install ./lenvix_1.0.13_amd64.deb
 ```
 
 ### 🎩 Fedora / RHEL / openSUSE (`.rpm`)
 ```bash
-sudo dnf install ./lenvix-1.0.2-1.x86_64.rpm
+sudo dnf install ./lenvix-1.0.13-1.x86_64.rpm
 ```
 
 ### 📁 Tarball (`.tar.gz`)
 Standalone archive with installer script:
 ```bash
-tar -xzf lenvix-v1.0.2-linux-x86_64.tar.gz
-cd lenvix-v1.0.2-linux-x86_64
+tar -xzf lenvix-v1.0.13-linux-x86_64.tar.gz
+cd lenvix-v1.0.13-linux-x86_64
 sudo ./install.sh
 ```
 
@@ -36,7 +45,7 @@ sudo ./install.sh
 
 ## 📋 Prerequisites
 
-To enable virtual webcam output in conferencing applications (Google Meet, Zoom, Discord, OBS), install `v4l2loopback`:
+On Linux, to enable virtual webcam output in conferencing applications (Google Meet, Zoom, Discord, OBS), install `v4l2loopback`:
 
 - **Ubuntu / Debian / Mint:**
   ```bash

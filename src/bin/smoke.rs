@@ -7,10 +7,41 @@ use lenvix::core::camera::{CameraEngine, EngineCmd, EngineEv};
 use std::{cell::RefCell, rc::Rc, time::{Duration, Instant}};
 
 fn main() {
+    lenvix::core::i18n::init(Some(&lenvix::core::settings::load().language));
     let arg = std::env::args().nth(1).unwrap_or_default();
+    #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+    if matches!(arg.as_str(), "edsdk" | "edsdk-photo") {
+        if let Err(error) = probe_edsdk(arg == "edsdk-photo") {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let webcam_mode = arg == "webcam";
+    #[cfg(not(any(windows, target_os = "linux")))]
+    if webcam_mode {
+        eprintln!("{}", lenvix::core::stream::unavailable());
+        std::process::exit(1);
+    }
     let config_mode = arg == "config";
     let engine = Rc::new(RefCell::new(CameraEngine::spawn()));
+    if matches!(arg.as_str(), "connect" | "live") {
+        let result = probe_connection(&engine.borrow()).and_then(|model| {
+            if arg == "live" {
+                probe_live(&engine.borrow())?;
+            }
+            Ok(model)
+        });
+        engine.borrow_mut().shutdown();
+        match result {
+            Ok(model) => println!("Conexão USB confirmada: {model}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let ev_rx = engine.borrow().ev_rx.clone();
 
     let t0 = Instant::now();
@@ -46,6 +77,7 @@ fn main() {
                     println!("câmeras: {cameras:?} ativa: {active:?}");
                 }
                 EngineEv::CameraOpened { model } => println!("aberta: {model}"),
+                EngineEv::CameraConnectionFailed(error) => eprintln!("connect: {error}"),
                 EngineEv::Frame { w, h, measured_fps, .. } => {
                     frames += 1;
                     last_fps = measured_fps;
@@ -88,6 +120,7 @@ fn main() {
                 }
                 EngineEv::DevicesList { .. }
                 | EngineEv::LiveViewStatus(_)
+                | EngineEv::VideoSizes { .. }
                 | EngineEv::StreamStats { .. }
                 | EngineEv::RecordingStarted { .. }
                 | EngineEv::RecordingProgress { .. }
@@ -97,7 +130,9 @@ fn main() {
     }
 
     if webcam_mode {
+        #[cfg(target_os = "linux")]
         println!("--- v4l2-ctl /dev/video9 ---");
+        #[cfg(target_os = "linux")]
         let _ = std::process::Command::new("v4l2-ctl")
             .arg("-d/dev/video9")
             .arg("--all")
@@ -109,6 +144,73 @@ fn main() {
 
     println!("smoke: {frames} frames em {secs}s → {last_fps:.1} fps ({}×{})", dims.0, dims.1);
     engine.borrow_mut().shutdown();
+}
+
+#[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
+fn probe_edsdk(photo: bool) -> Result<(), String> {
+    let sdk = lenvix::core::edsdk::Sdk::discover()?.ok_or("EDSDK indisponível")?;
+    let devices = sdk.list()?;
+    println!("EDSDK: {devices:?}");
+    let [(model, port)] = devices.as_slice() else {
+        return Err("Conecte uma única câmera Canon.".into());
+    };
+    let camera = sdk.open(model, port)?;
+    if photo {
+        let path = camera.capture(&lenvix::core::camera::session_dir())?;
+        let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+        println!("{} ({size} bytes)", path.display());
+        return Ok(());
+    }
+    println!("Controles: {:?}", camera.config().iter().map(|n| &n.name).collect::<Vec<_>>());
+    for cycle in 1..=3 {
+        camera.live(true)?;
+        let mut dims = (0, 0);
+        for _ in 0..10 {
+            let jpeg = camera.preview()?;
+            let frame = image::load_from_memory(&jpeg).map_err(|e| e.to_string())?;
+            dims = (frame.width(), frame.height());
+        }
+        camera.live(false)?;
+        println!("Ciclo {cycle}: 10 JPEGs decodificados, {dims:?}");
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    Ok(())
+}
+
+fn probe_live(engine: &CameraEngine) -> Result<(), String> {
+    engine.cmd_tx.send(EngineCmd::SetLiveView(true)).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut active = false;
+    let mut frames = 0;
+    while Instant::now() < deadline {
+        match engine.ev_rx.recv_deadline(deadline).map_err(|e| e.to_string())? {
+            EngineEv::LiveViewStatus(true) => active = true,
+            EngineEv::Frame { w, h, rgba, .. } if active && rgba.len() == (w * h * 4) as usize => {
+                frames += 1;
+                if frames == 30 {
+                    println!("Live View: {frames} quadros RGBA, {w}×{h}");
+                    engine.cmd_tx.send(EngineCmd::SetLiveView(false)).map_err(|e| e.to_string())?;
+                }
+            }
+            EngineEv::LiveViewStatus(false) if frames >= 30 => return Ok(()),
+            EngineEv::PreviewLost(error) | EngineEv::Fatal(error) => return Err(error),
+            _ => {}
+        }
+    }
+    Err("Tempo esgotado aguardando o Live View".into())
+}
+
+fn probe_connection(engine: &CameraEngine) -> Result<String, String> {
+    engine.cmd_tx.send(EngineCmd::SetConnected(true)).map_err(|error| error.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match engine.ev_rx.recv_deadline(deadline) {
+            Ok(EngineEv::CameraOpened { model }) => return Ok(model),
+            Ok(EngineEv::CameraConnectionFailed(error) | EngineEv::Fatal(error)) => return Err(error),
+            Ok(_) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
 }
 
 fn count_nodes(nodes: &[lenvix::core::config::CfgNode]) -> usize {

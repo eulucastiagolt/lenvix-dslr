@@ -1,5 +1,6 @@
 //! Enumeração e detecção de dispositivos de áudio via PulseAudio / PipeWire / ALSA.
 
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +10,7 @@ pub struct AudioSource {
 }
 
 /// Lista todas as fontes de captura de áudio disponíveis no sistema.
+#[cfg(not(windows))]
 pub fn list_audio_sources() -> Vec<AudioSource> {
     let mut sources = Vec::new();
 
@@ -95,6 +97,11 @@ pub fn list_audio_sources() -> Vec<AudioSource> {
     }
 
     sources
+}
+
+#[cfg(windows)]
+pub fn list_audio_sources() -> Vec<AudioSource> {
+    Vec::new()
 }
 
 #[cfg(test)]

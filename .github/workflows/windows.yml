@@ -1,0 +1,59 @@
+name: Windows x64
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-clang
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libgphoto2
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+
+      - name: Test and package
+        shell: msys2 {0}
+        run: |
+          set -e
+          export LIBCLANG_PATH="$(cygpath -am /ucrt64/bin)"
+          bash packaging/windows/build-portable.sh
+          cargo test --locked --release
+
+      - name: Smoke test the extracted ZIP
+        shell: pwsh
+        run: |
+          $zip = Get-Item dist/Lenvix-*-windows-x86_64.zip
+          New-Item -ItemType Directory -Path dist/smoke | Out-Null
+          & "$env:WINDIR\System32\tar.exe" -xf $zip.FullName -C dist/smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Join-Path "dist/smoke/$($zip.BaseName)" "bin/lenvix.exe"
+          & $app --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $status = & $app --status
+          $status
+          if ($LASTEXITCODE -ne 0 -or ($status -join " ") -notmatch 'Nenhuma c.mera detectada') {
+            throw "The portable build could not enumerate cameras."
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lenvix-windows-x86_64
+          path: dist/Lenvix-*-windows-x86_64.zip
+          if-no-files-found: error

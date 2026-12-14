@@ -474,3 +474,114 @@ msgstr ""
 
 msgid "Could not start privileged webcam setup: {error}"
 msgstr ""
+
+msgid "Create new virtual output (/dev/videoN)"
+msgstr ""
+
+msgid "Device"
+msgstr ""
+
+msgid "Resolution"
+msgstr ""
+
+msgid "Target FPS"
+msgstr ""
+
+msgid "<b>Image Adjustments</b>"
+msgstr ""
+
+msgid "Mirror the camera video horizontally (standby image is not affected)"
+msgstr ""
+
+msgid "Mirror camera video"
+msgstr ""
+
+msgid "Searching for cameras…"
+msgstr ""
+
+msgid "Refreshing camera list…"
+msgstr ""
+
+msgid "Open"
+msgstr ""
+
+msgid "Shown on the panel when the camera exposes: {aliases}"
+msgstr ""
+
+msgid "Control exposed by the connected camera"
+msgstr ""
+
+msgid "Delete media?"
+msgstr ""
+
+msgid "(no photos or videos)"
+msgstr ""
+
+msgid " [video]"
+msgstr ""
+
+msgid "left click opens · right click for options"
+msgstr ""
+
+msgid "No cameras detected via USB."
+msgstr ""
+
+msgid "no camera — plug it in via USB"
+msgstr ""
+
+msgid "recording video… ({mm}:{ss})"
+msgstr ""
+
+msgid "video saved ({s}s, {mb} MB): {p}"
+msgstr ""
+
+msgid "Could not access {model} over USB. Close other camera apps and verify that the camera uses a libusb-compatible driver such as WinUSB."
+msgstr ""
+
+msgid "Saved: {name} ({mb} MB)"
+msgstr ""
+
+msgid "Saved as: {name}"
+msgstr ""
+
+msgid "Virtual webcam output is currently available on Linux only."
+msgstr ""
+
+msgid "Device selection requires Linux. On Windows, enable Virtual webcam in Lenvix."
+msgstr ""
+
+msgid "Another Lenvix window is using the virtual camera."
+msgstr ""
+
+msgid "Run Install-Camera.cmd from the Lenvix folder and try again."
+msgstr ""
+
+msgid "Invalid virtual camera frame size."
+msgstr ""
+
+msgid "Native (no crop)"
+msgstr ""
+
+msgid "Automatic"
+msgstr ""
+
+msgid "Camera input"
+msgstr ""
+
+msgid "Processing"
+msgstr ""
+
+msgid "Virtual output"
+msgstr ""
+
+msgid "Automatic uses the processing size when the webcam starts. Native defaults to 1920×1080."
+msgstr ""
+
+msgid "Active: {size}. Next activation: {next}."
+msgstr ""
+
+msgid "Active: {size}"
+msgstr ""
+
+msgid "Next activation: {next}"
+msgstr ""

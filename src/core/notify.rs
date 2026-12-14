@@ -1,5 +1,6 @@
 //! Notificações de desktop do sistema operacional (Fase 4).
 
+#[cfg(target_os = "linux")]
 pub fn notify(title: &str, msg: &str, icon: Option<&str>) {
     let title = title.to_string();
     let msg = msg.to_string();
@@ -10,3 +11,6 @@ pub fn notify(title: &str, msg: &str, icon: Option<&str>) {
             .output();
     });
 }
+
+#[cfg(not(target_os = "linux"))]
+pub fn notify(_: &str, _: &str, _: Option<&str>) {}

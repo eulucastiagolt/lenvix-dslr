@@ -471,3 +471,114 @@ msgstr "{device} está ocupado. Feche o aplicativo que está usando o dispositiv
 
 msgid "Could not start privileged webcam setup: {error}"
 msgstr "Não foi possível iniciar a configuração da webcam com permissão de administrador: {error}"
+
+msgid "Create new virtual output (/dev/videoN)"
+msgstr "Criar nova saída virtual (/dev/videoN)"
+
+msgid "Device"
+msgstr "Dispositivo"
+
+msgid "Resolution"
+msgstr "Resolução"
+
+msgid "Target FPS"
+msgstr "FPS desejado"
+
+msgid "<b>Image Adjustments</b>"
+msgstr "<b>Ajustes de imagem</b>"
+
+msgid "Mirror the camera video horizontally (standby image is not affected)"
+msgstr "Espelhar o vídeo da câmera na horizontal (a imagem de espera permanece igual)"
+
+msgid "Mirror camera video"
+msgstr "Espelhar vídeo da câmera"
+
+msgid "Searching for cameras…"
+msgstr "Procurando câmeras…"
+
+msgid "Refreshing camera list…"
+msgstr "Atualizando lista de câmeras…"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Shown on the panel when the camera exposes: {aliases}"
+msgstr "Exibido no painel quando a câmera oferece estes controles: {aliases}"
+
+msgid "Control exposed by the connected camera"
+msgstr "Controle disponível na câmera conectada"
+
+msgid "Delete media?"
+msgstr "Excluir mídia?"
+
+msgid "(no photos or videos)"
+msgstr "(nenhuma foto ou vídeo)"
+
+msgid " [video]"
+msgstr " [vídeo]"
+
+msgid "left click opens · right click for options"
+msgstr "Clique com o botão esquerdo para abrir ou com o direito para ver opções"
+
+msgid "No cameras detected via USB."
+msgstr "Nenhuma câmera detectada via USB."
+
+msgid "no camera — plug it in via USB"
+msgstr "Conecte uma câmera via USB"
+
+msgid "recording video… ({mm}:{ss})"
+msgstr "Gravando vídeo… ({mm}:{ss})"
+
+msgid "video saved ({s}s, {mb} MB): {p}"
+msgstr "Vídeo salvo ({s}s, {mb} MB): {p}"
+
+msgid "Could not access {model} over USB. Close other camera apps and verify that the camera uses a libusb-compatible driver such as WinUSB."
+msgstr "O Lenvix detectou a câmera {model}, mas não conseguiu acessá-la por USB. Feche outros aplicativos que usam a câmera e tente novamente. Se o erro continuar, verifique se o driver da câmera é compatível com libusb, como o WinUSB."
+
+msgid "Saved: {name} ({mb} MB)"
+msgstr "Arquivo salvo: {name} ({mb} MB)"
+
+msgid "Saved as: {name}"
+msgstr "Salvo como: {name}"
+
+msgid "Virtual webcam output is currently available on Linux only."
+msgstr "A webcam virtual está disponível apenas no Linux."
+
+msgid "Device selection requires Linux. On Windows, enable Virtual webcam in Lenvix."
+msgstr "A seleção de dispositivo exige Linux. No Windows, ative a câmera virtual no Lenvix."
+
+msgid "Another Lenvix window is using the virtual camera."
+msgstr "Outra janela do Lenvix está usando a câmera virtual."
+
+msgid "Run Install-Camera.cmd from the Lenvix folder and try again."
+msgstr "Execute Install-Camera.cmd na pasta do Lenvix e tente novamente."
+
+msgid "Invalid virtual camera frame size."
+msgstr "Tamanho de imagem inválido para a câmera virtual."
+
+msgid "Native (no crop)"
+msgstr "Nativa (sem corte)"
+
+msgid "Automatic"
+msgstr "Automática"
+
+msgid "Camera input"
+msgstr "Entrada da câmera"
+
+msgid "Processing"
+msgstr "Processamento"
+
+msgid "Virtual output"
+msgstr "Saída virtual"
+
+msgid "Automatic uses the processing size when the webcam starts. Native defaults to 1920×1080."
+msgstr "A opção automática usa a resolução de processamento ao ligar a webcam. No modo nativo, usa 1920×1080."
+
+msgid "Active: {size}. Next activation: {next}."
+msgstr "Em uso: {size}. Ao religar: {next}."
+
+msgid "Active: {size}"
+msgstr "Em uso: {size}"
+
+msgid "Next activation: {next}"
+msgstr "Ao ligar: {next}"

@@ -54,7 +54,7 @@ impl VideoRecorder {
 
         if has_ffmpeg {
             let path = dest_dir.join(format!("lenvix_video_{now}.{ext}"));
-            let has_vaapi = use_gpu && Path::new("/dev/dri/renderD128").exists();
+            let has_vaapi = cfg!(target_os = "linux") && use_gpu && Path::new("/dev/dri/renderD128").exists();
 
             let mut cmd = Command::new("ffmpeg");
             cmd.arg("-y")
@@ -67,7 +67,7 @@ impl VideoRecorder {
 
             cmd.args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", &format!("{width}x{height}"), "-i", "-"]);
 
-            let audio_active = !audio_source.is_empty() && audio_source != "none" && audio_source != "disabled";
+            let audio_active = !cfg!(windows) && !audio_source.is_empty() && audio_source != "none" && audio_source != "disabled";
             if audio_active {
                 if audio_source.starts_with("hw:") {
                     cmd.args(["-f", "alsa", "-i", audio_source]);

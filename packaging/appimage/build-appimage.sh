@@ -6,6 +6,9 @@ ROOT="$(cd "$DIR/../.." && pwd)"
 VERSION="${LENVIX_VERSION:-$(grep -m1 '^version = ' "$ROOT/Cargo.toml" | cut -d '"' -f2)}"
 VERSION="${VERSION#v}"
 APP_DIR="$ROOT/target/AppDir"
+if [[ ${1:-} == --canon-local ]]; then
+    APP_DIR="$ROOT/target/private/AppDir"
+fi
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/usr/bin" \
@@ -43,6 +46,9 @@ export XDG_DATA_DIRS="${HERE}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/s
 exec "${HERE}/usr/bin/lenvix" "$@"
 EOF
 chmod +x "$APP_DIR/AppRun"
+if [[ ${1:-} == --canon-local ]]; then
+    bash "$ROOT/packaging/stage-edsdk.sh" linux "${2:?Expected Linux SDK root}" "$APP_DIR/usr"
+fi
 
 # Download appimagetool if not available locally
 if ! command -v appimagetool >/dev/null 2>&1; then
@@ -56,6 +62,10 @@ else
     TOOL="appimagetool"
 fi
 
+if [[ ${1:-} == --canon-local ]]; then
+    ARCH=x86_64 "$TOOL" "$APP_DIR" "$ROOT/target/private/Lenvix-$VERSION-x86_64-canon.AppImage"
+    exit 0
+fi
 mkdir -p "$ROOT/dist"
 
 # update-information embutida no AppImage (seção .upd_info do ELF) — é o que

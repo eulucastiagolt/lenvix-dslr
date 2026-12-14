@@ -674,6 +674,8 @@ Implementado (novo `core/config.rs` + extensões em `core/camera.rs` e `gui/app.
 
 ## 11. Especificação da Fase 6 — Porte Multiplataforma para Windows (Última Fase)
 
+O Lenvix 1.0.3 introduz o pacote portátil para Windows x64, compilado com MSYS2 UCRT64. Esta etapa cobre interface, preview, controles e captura via libgphoto2. A webcam virtual, a bandeja, o áudio da gravação e o instalador seguem no roadmap.
+
 O Lenvix nasceu como uma aplicação Linux-first centrada em `v4l2loopback` e chamadas diretas de kernel `ioctl`. Para expandir o produto para o ecossistema Windows sem comprometer a estabilidade do Linux, a **Fase 6** fecha o ciclo de desenvolvimento do projeto com os seguintes pilares:
 
 ### 11.1 Abstração do Core Stream (Webcam Virtual)
@@ -686,7 +688,49 @@ O Lenvix nasceu como uma aplicação Linux-first centrada em `v4l2loopback` e ch
 ### 11.3 Comunicação com a Câmera
 - Suporte no Windows via driver WinUSB / libusb para `libgphoto2`, ou integração com Canon EDSDK / Sony Camera Remote SDK.
 
+#### Canon EDSDK no Windows x64
+
+O Lenvix 1.0.6 inclui o provedor opcional EDSDK. Com o EDSDK 13.21.10 x64 e o driver Microsoft WPD, a EOS 4000D apareceu como Canon EOS Rebel T100. O teste `cargo smoke edsdk` abriu a sessão, consultou ISO, Av e Tv e decodificou dez JPEGs de 1056 × 704 em cada um dos três ciclos de Live View. O teste `cargo smoke live` exercita o fluxo de eventos do aplicativo e a conversão para RGBA.
+
+A [lista de compatibilidade da Canon](https://www.canon.com.au/apps/eos-digital-software-development-kit) agrupa EOS Rebel T100, EOS 4000D e EOS 3000D. O primeiro teste será com a câmera USB `04A9:32D9`. A compatibilidade de cada controle será verificada no equipamento.
+
+1. Obter o [SDK oficial](https://www.usa.canon.com/support/sdk) e conferir a licença antes de distribuir arquivos da Canon. Manter o SDK fora do Git. Executar `./scripts/check-edsdk.ps1 -SdkDir 'C:\CanonSDK\DLL\x64'` com a pasta real da DLL. A verificação é estática e cobre a arquitetura e as funções necessárias para sessão e Live View.
+2. Isolar no motor de câmera as operações de enumeração, abertura, leitura de configuração, ajuste, preview e captura. Preservar os eventos da GUI e o processamento de JPEG. Identificar cada câmera pelo provedor e pela porta, inclusive na seleção manual.
+3. Carregar o EDSDK opcionalmente pelo caminho absoluto configurado. Validar a inicialização e a enumeração em uma thread dedicada com processamento de eventos. Abrir uma única sessão por câmera e liberar as referências antes de encerrar o SDK. Manter a libgphoto2 disponível quando o SDK estiver ausente.
+4. Testar o EDSDK com o driver de mídia original do Windows e a libgphoto2 com WinUSB em sessões separadas. Registrar no diagnóstico o provedor, a versão do SDK e o resultado da abertura. Evitar que dois provedores disputem o USB.
+5. Ativar a saída EVF para o computador, aguardar o primeiro JPEG válido e só então confirmar Live View. Ao parar, restaurar a configuração anterior. Testar três ciclos de início e parada, desconexão do cabo e reconexão.
+6. Mapear ISO, abertura e velocidade para os controles existentes conforme as capacidades da câmera. Validar captura e transferência de arquivo com confirmação de conclusão e tratamento de cancelamento. Testar o ZIP em uma máquina sem SDK e em outra com o runtime oficial.
+
 ### 11.4 Empacotamento e Entrega Windows
 - **Instalador:** Script Inno Setup ou NSIS gerando `Lenvix-Setup-vX.Y.Z.exe` com associação de ícones e inicialização opcional com o Windows.
-- **Portátil:** Pacote `Lenvix-vX.Y.Z-windows-x86_64.zip` contendo o binário estático e assets para execução sem instalação.
+- **Portátil:** Pacote `Lenvix-vX.Y.Z-windows-x86_64.zip` com o executável, as DLLs e os recursos para execução sem instalar o MSYS2.
 - **CI/CD:** Job de build com runner `windows-latest` no `.github/workflows/release.yml` para publicação automática de assets Windows no GitHub Releases.
+
+## 12. Vídeo, provedores e produção multicâmera
+
+### 12.1 Resoluções independentes — 1.0.10, em validação
+
+- Exibir a resolução recebida do Live View e permitir escolher o processamento e a saída virtual de forma independente no Windows e no Linux.
+- Manter o formato do dispositivo durante a transmissão. Aplicar mudanças de processamento imediatamente, preservando a proporção com barras quando necessário. Aplicar o próximo formato real ao reativar a saída.
+- Validar no OBS a sequência espera → Live View → processamento vertical → horizontal → espera, com a mesma fonte aberta. Conferir o formato no DirectShow e no V4L2 e testar reativação com um novo tamanho.
+
+### 12.2 Provedores nativos e comunitários — em andamento
+
+Na versão 1.0.12, o Lenvix procura o pacote oficial extraído em Documentos no Linux x86-64. O caminho definido por `LENVIX_EDSDK_DIR` tem prioridade. Conferidos os cabeçalhos, as estruturas e as 25 funções exportadas pelo EDSDK Linux 13.21.10.
+
+- Oferecer SDKs dos fabricantes em paralelo com libgphoto2 e dispositivos UVC. Identificar recursos por modelo, plataforma e provedor. Permitir seleção manual e alternativa automática quando disponível, sem disputar a mesma conexão USB.
+- Testar a EOS 4000D/Rebel T100 em detecção, reconexão, Live View, exposição, foto e transferência.
+- Verificar por plataforma o acordo da Canon e os termos de distribuição do Lenvix. Se permitido, incluir apenas as bibliotecas de execução autorizadas e os avisos exigidos no instalador ou pacote, sem exigir cadastro do usuário. Manter o SDK de desenvolvimento fora do repositório. Preservar o funcionamento sem o SDK.
+
+Na versão 1.0.13, o ZIP do Windows e o AppImage do Linux aceitam o runtime Canon em pacotes privados com verificação SHA-256. Faltam os testes dos pacotes em máquinas sem o SDK e a revisão para distribuição pública.
+
+### 12.3 Celulares e compartilhamento de tela — planejado
+
+- Usar Android e iOS como fontes de vídeo. Avaliar primeiro a câmera USB padrão quando disponível e depois uma conexão por rede local com pareamento e reconexão.
+- Tratar a captura da tela do celular como fonte separada. Solicitar permissão no aparelho, indicar a transmissão ativa e permitir encerrá-la no próprio celular. Respeitar rotação e conteúdo protegido.
+
+### 12.4 Podcasts e múltiplas saídas — planejado
+
+- Capturar câmeras e telas simultaneamente, com prévia, ajustes, latência e sincronização de áudio e vídeo por fonte.
+- Rotear uma fonte para vários aplicativos e criar saídas virtuais independentes com nomes e formatos próprios. Avaliar múltiplos dispositivos DirectShow no Windows e v4l2loopback no Linux.
+- Validar um podcast com duas câmeras e a tela de um celular. Entregar câmeras separadas ao OBS e uma composição a outro aplicativo. Trocar cenas ou desconectar uma fonte sem interromper as demais.

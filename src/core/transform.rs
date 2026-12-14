@@ -92,3 +92,48 @@ pub fn apply(src: &[u8], sw: u32, sh: u32, t: &Transform) -> (u32, u32, Vec<u8>)
     }
     (dw, dh, dst_p)
 }
+
+pub(super) fn fit_into(
+    src: &[u8],
+    (sw, sh): (u32, u32),
+    (dw, dh): (u32, u32),
+    dst: &mut Vec<u8>,
+) {
+    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
+    dst.resize(dw * dh * 3, 0);
+    dst.fill(0);
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+        return;
+    }
+    let (width, height) = if sw * dh > dw * sh {
+        (dw, (dw * sh / sw).max(1))
+    } else {
+        ((dh * sw / sh).max(1), dh)
+    };
+    let left = (dw - width) / 2;
+    let top = (dh - height) / 2;
+    let step = ((sw as u64) << 32) / width as u64;
+    for y in 0..height {
+        let start = ((top + y) * dw + left) * 3;
+        let row = y * sh / height * sw * 3;
+        for (x, pixel) in dst[start..start + width * 3].chunks_exact_mut(3).enumerate() {
+            let offset = row + ((x as u64 * step) >> 32) as usize * 3;
+            pixel.copy_from_slice(&src[offset..offset + 3]);
+        }
+    }
+}
+
+#[test]
+fn native_webcam_preserves_frame_and_clears_padding() {
+    let mut dst = vec![255; 8 * 4 * 3];
+    fit_into(&[42; 6 * 4 * 3], (6, 4), (8, 4), &mut dst);
+    for row in dst.chunks_exact(24) {
+        assert_eq!(&row[..3], &[0; 3]);
+        assert_eq!(&row[3..21], &[42; 18]);
+        assert_eq!(&row[21..], &[0; 3]);
+    }
+    fit_into(&[99; 4 * 3], (4, 1), (8, 4), &mut dst);
+    assert_eq!(&dst[..24], &[0; 24]);
+    assert_eq!(&dst[24..72], &[99; 48]);
+    assert_eq!(&dst[72..], &[0; 24]);
+}

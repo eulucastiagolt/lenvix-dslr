@@ -63,6 +63,10 @@ struct Widgets {
     pany_scale: gtk4::Scale,
     #[allow(deprecated)] // ComboBoxText 4.10: alternativa em julgamento para fase 4
     out_combo: gtk4::ComboBoxText,
+    #[allow(deprecated)]
+    webcam_combo: gtk4::ComboBoxText,
+    source_size: gtk4::Label,
+    output_size: gtk4::Label,
     btn_connect: gtk4::Button,
     sw_autostart: gtk4::Switch,
     btn_capture: gtk4::Button,
@@ -96,6 +100,47 @@ struct Widgets {
     window: gtk4::ApplicationWindow,
 }
 
+#[cfg(windows)]
+fn windows_dark_mode() -> Option<bool> {
+    use windows_sys::{core::w, Win32::System::Registry::*};
+    let mut value = 0u32;
+    let mut size = std::mem::size_of_val(&value) as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            std::ptr::from_mut(&mut value).cast(),
+            &mut size,
+        )
+    };
+    (status == 0).then_some(value == 0)
+}
+
+#[cfg(windows)]
+#[allow(deprecated)]
+fn follow_windows_theme(window: &gtk4::ApplicationWindow) {
+    let Some(settings) = gtk4::Settings::default() else { return };
+    let apply = move || {
+        if let Some(dark) = windows_dark_mode()
+            && settings.is_gtk_application_prefer_dark_theme() != dark
+        {
+            settings.set_gtk_application_prefer_dark_theme(dark);
+        }
+    };
+    apply();
+    let window = window.downgrade();
+    glib::timeout_add_seconds_local(2, move || {
+        if window.upgrade().is_none() {
+            return glib::ControlFlow::Break;
+        }
+        apply();
+        glib::ControlFlow::Continue
+    });
+}
+
 pub fn activate(app: &gtk4::Application) {
     if let Some(window) = app.active_window() {
         window.present();
@@ -109,6 +154,9 @@ pub fn activate(app: &gtk4::Application) {
         .default_height(760)
         .resizable(true)
         .build();
+
+    #[cfg(windows)]
+    follow_windows_theme(&window);
 
     let root = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -250,7 +298,7 @@ pub fn activate(app: &gtk4::Application) {
         .xalign(0.0)
         .build();
     let lbl_webctr = gtk4::Label::builder()
-        .label(tr("webcam: starting…"))
+        .label(tr(if cfg!(windows) { "webcam: off" } else { "webcam: starting…" }))
         .halign(Align::Start)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -305,7 +353,9 @@ pub fn activate(app: &gtk4::Application) {
         .resizable(true)
         .build();
 
+    #[cfg(target_os = "linux")]
     let webcam_status = lbl_webctr.downgrade();
+    #[cfg(target_os = "linux")]
     let agent = super::auth::Agent::register(&window, &settings_win, move |waiting| {
         if let Some(status) = webcam_status.upgrade() {
             status.set_text(&tr(if waiting {
@@ -315,16 +365,27 @@ pub fn activate(app: &gtk4::Application) {
             }));
         }
     });
+    #[cfg(target_os = "linux")]
     let engine = Rc::new(RefCell::new(CameraEngine::spawn_with_authentication(
         super::auth::report_registration(&agent),
     )));
+    #[cfg(not(target_os = "linux"))]
+    let engine = Rc::new(RefCell::new(CameraEngine::spawn()));
+    #[cfg(target_os = "linux")]
     let agent = RefCell::new(agent.ok());
     let (action_tx, action_rx) = crossbeam_channel::unbounded();
+    #[cfg(target_os = "linux")]
     let tray_webcam = crate::tray::LenvixTray::spawn(action_tx, settings::load().webcam);
+    #[cfg(not(target_os = "linux"))]
+    let tray_webcam = {
+        drop(action_tx);
+        Arc::new(AtomicBool::new(false))
+    };
 
     let engine_shutdown = engine.clone();
     app.connect_shutdown(move |_| {
         engine_shutdown.borrow().stop_authentication();
+        #[cfg(target_os = "linux")]
         agent.borrow_mut().take();
         engine_shutdown.borrow_mut().shutdown();
     });
@@ -573,7 +634,9 @@ pub fn activate(app: &gtk4::Application) {
     set_box.append(&set_sep1);
     set_box.append(&set_sec_rec);
     set_box.append(&set_rec_desc);
-    set_box.append(&audio_row);
+    if !cfg!(windows) {
+        set_box.append(&audio_row);
+    }
     set_box.append(&vfmt_row);
     set_box.append(&set_sep2);
     set_box.append(&set_sec_ctrl);
@@ -585,7 +648,9 @@ pub fn activate(app: &gtk4::Application) {
     set_box.append(&lang_row);
     set_box.append(&suspend_row);
     set_box.append(&gpu_row);
-    set_box.append(&bg_row);
+    if cfg!(target_os = "linux") {
+        set_box.append(&bg_row);
+    }
     set_box.append(&lbl_ver);
     set_box.append(&btn_close_settings);
 
@@ -683,24 +748,23 @@ pub fn activate(app: &gtk4::Application) {
     let dev_row = ui_row(&tr("Device"), &dev_box);
 
     #[allow(deprecated)]
-    let out_combo = gtk4::ComboBoxText::new();
-    for o in [
-        "Nativa (sem crop)",
-        "1280×720 — 16:9",
-        "1920×1080 — 16:9",
-        "960×540 — 16:9",
-        "720×1280 — 9:16",
-        "1080×1920 — 9:16",
-        "1080×1080 — 1:1",
-        "1440×1080 — 4:3",
-        "1080×1440 — 3:4",
-    ] {
-        #[allow(deprecated)]
-        out_combo.append_text(o);
+    let out_combo = size_combo(&tr("Native (no crop)"));
+    let webcam_combo = size_combo(&tr("Automatic"));
+    let source_size = gtk4::Label::new(Some("—"));
+    let source_row = ui_row(&tr("Camera input"), &source_size);
+    let out_row = ui_row(&tr("Processing"), &out_combo);
+    let webcam_size_row = ui_row(&tr("Virtual output"), &webcam_combo);
+    let output_size = gtk4::Label::builder()
+        .wrap(true)
+        .max_width_chars(36)
+        .halign(Align::Start)
+        .xalign(0.0)
+        .build();
+    webcam_combo.set_tooltip_text(Some(&tr("Automatic uses the processing size when the webcam starts. Native defaults to 1920×1080.")));
+    for combo in [&out_combo, &webcam_combo] {
+        combo.set_hexpand(true);
+        combo.set_halign(Align::End);
     }
-    #[allow(deprecated)]
-    out_combo.set_active(Some(2));
-    let out_row = ui_row(&tr("Resolution"), &out_combo);
 
     let spinner = gtk4::SpinButton::with_range(5.0, 60.0, 1.0);
     spinner.set_value(30.0);
@@ -762,14 +826,23 @@ pub fn activate(app: &gtk4::Application) {
     left.append(&btn_cap_row);
     left.append(&auto_row);
     left.append(&lbl_status);
+    left.append(&source_row);
+    left.append(&out_row);
 
     left.append(&sep1);
-    left.append(&sec_web_lbl);
-    left.append(&webcam_row);
-    left.append(&dev_row);
-    left.append(&out_row);
+    if cfg!(any(windows, target_os = "linux")) {
+        left.append(&sec_web_lbl);
+        left.append(&webcam_row);
+    }
+    if cfg!(target_os = "linux") {
+        left.append(&dev_row);
+    }
     left.append(&fps_row);
-    left.append(&lbl_webctr);
+    if cfg!(any(windows, target_os = "linux")) {
+        left.append(&webcam_size_row);
+        left.append(&output_size);
+        left.append(&lbl_webctr);
+    }
 
     left.append(&sep2);
     left.append(&sec_adj_lbl);
@@ -814,18 +887,15 @@ pub fn activate(app: &gtk4::Application) {
             return;
         }
         #[allow(deprecated)]
-        let out = match cb.active() {
-            Some(1) => Some((1280, 720)),
-            Some(2) => Some((1920, 1080)),
-            Some(3) => Some((960, 540)),
-            Some(4) => Some((720, 1280)),
-            Some(5) => Some((1080, 1920)),
-            Some(6) => Some((1080, 1080)),
-            Some(7) => Some((1440, 1080)),
-            Some(8) => Some((1080, 1440)),
-            _ => None,
-        };
-        let _ = tx.send(EngineCmd::SetOutSize(out));
+        let _ = tx.send(EngineCmd::SetOutSize(selected_size(cb.active())));
+    });
+    let tx = engine.borrow().cmd_tx.clone();
+    let suppress_size = suppress.clone();
+    #[allow(deprecated)]
+    webcam_combo.connect_changed(move |cb| {
+        if !suppress_size.get() {
+            let _ = tx.send(EngineCmd::SetWebcamSize(selected_size(cb.active())));
+        }
     });
 
     // FPS alvo
@@ -1502,7 +1572,7 @@ pub fn activate(app: &gtk4::Application) {
             tr("Open session folder"),
             Box::new(move || {
                 let dir = camera::session_dir();
-                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                open_in_desktop(&dir);
             }),
         ));
         show_context_menu(frame_for_menu.upcast_ref(), x, y, items);
@@ -1515,6 +1585,12 @@ pub fn activate(app: &gtk4::Application) {
         .spacing(4)
         .valign(Align::Start)
         .build();
+    config_box.set_margin_top(8);
+    config_box.set_margin_start(8);
+    config_box.set_margin_end(8);
+    config_box.set_margin_bottom(8);
+    config_box.set_spacing(8);
+    config_box.set_hexpand(true);
     let config_scroll = gtk4::ScrolledWindow::new();
     config_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
     config_scroll.set_child(Some(&config_box));
@@ -1569,6 +1645,9 @@ pub fn activate(app: &gtk4::Application) {
         panx_scale,
         pany_scale,
         out_combo,
+        webcam_combo,
+        source_size,
+        output_size,
         btn_connect,
         sw_autostart,
         btn_capture,
@@ -1605,7 +1684,7 @@ pub fn activate(app: &gtk4::Application) {
     let app_close = app.clone();
     let window_close = window.clone();
     window.connect_close_request(move |_| {
-        if keep_in_bg_close.get() {
+        if cfg!(target_os = "linux") && keep_in_bg_close.get() {
             window_close.set_visible(false);
             glib::Propagation::Stop
         } else {
@@ -1619,7 +1698,7 @@ pub fn activate(app: &gtk4::Application) {
     w.lbl_session.set_text(&trf("photos saved in: {dir}", &[("dir", dir.display().to_string())]));
     let dopen = dir.clone();
     btn_open_dir.connect_clicked(move |_| {
-        let _ = std::process::Command::new("xdg-open").arg(&dopen).spawn();
+        open_in_desktop(&dopen);
     });
     refresh_gallery(&w);
 
@@ -2019,14 +2098,15 @@ fn kv_row(input: &impl IsA<gtk4::Widget>, label_text: &str, info: &str) -> gtk4:
         .spacing(8)
         .valign(Align::Start)
         .build();
+    r.set_hexpand(true);
     input.as_ref().set_valign(Align::Center);
+    input.as_ref().set_size_request(120, -1);
     let l = gtk4::Label::builder()
         .label(label_text)
-        .halign(Align::Start)
+        .hexpand(true)
         .valign(Align::Center)
         .wrap(true)
-        .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .max_width_chars(26)
+        .wrap_mode(gtk4::pango::WrapMode::Word)
         .xalign(0.0)
         .build();
     r.append(input.as_ref());
@@ -2126,7 +2206,7 @@ fn refresh_gallery_box(gal_box: &gtk4::Box, parent: &gtk4::Window) {
         // clique esquerdo: abrir o arquivo
         let path = p.clone();
         btn.connect_clicked(move |_| {
-            let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+            open_in_desktop(&path);
         });
 
         // clique direito: menu de contexto (abrir / abrir pasta / excluir)
@@ -2145,7 +2225,7 @@ fn refresh_gallery_box(gal_box: &gtk4::Box, parent: &gtk4::Window) {
                     {
                         let path = path.clone();
                         Box::new(move || {
-                            let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                            open_in_desktop(&path);
                         })
                     },
                 ),
@@ -2154,7 +2234,7 @@ fn refresh_gallery_box(gal_box: &gtk4::Box, parent: &gtk4::Window) {
                     {
                         let dir_path = dir_path.clone();
                         Box::new(move || {
-                            let _ = std::process::Command::new("xdg-open").arg(&dir_path).spawn();
+                            open_in_desktop(&dir_path);
                         })
                     },
                 ),
@@ -2182,6 +2262,20 @@ fn refresh_gallery_box(gal_box: &gtk4::Box, parent: &gtk4::Window) {
 }
 
 // ------------ loop de eventos --------------------------------------
+
+fn open_in_desktop(path: impl AsRef<std::path::Path>) {
+    #[cfg(not(windows))]
+    let _ = std::process::Command::new("xdg-open").arg(path.as_ref()).spawn();
+    #[cfg(windows)]
+    {
+        use gtk4::gio;
+
+        let file = gio::File::for_path(path);
+        if let Err(error) = gio::AppInfo::launch_default_for_uri(&file.uri(), None::<&gio::AppLaunchContext>) {
+            crate::core::log::log("WARN", &format!("could not open {}: {error}", file.uri()));
+        }
+    }
+}
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn poll_events(
@@ -2252,7 +2346,13 @@ fn poll_events(
                     } else {
                         let mut active_idx = None;
                         for (i, (model, port)) in cameras.iter().enumerate() {
-                            let label = format!("{model} [{port}]");
+                            let label = if port.starts_with("edsdk:") {
+                                format!("{model} [Canon EDSDK #{}]", i + 1)
+                            } else if cfg!(windows) {
+                                format!("{model} [libgphoto2 · {port}]")
+                            } else {
+                                format!("{model} [{port}]")
+                            };
                             #[allow(deprecated)]
                             w.cam_combo.append_text(&label);
                             if model == &active.0 && port == &active.1 {
@@ -2264,14 +2364,16 @@ fn poll_events(
                         }
                         #[allow(deprecated)]
                         w.cam_combo.set_active(active_idx);
-                        w.lbl_scan_status.set_text(&format!("{} câmera(s) detectada(s).", cameras.len()));
+                        let summary = if cfg!(windows) {
+                            format!("Conexões disponíveis: {}", cameras.len())
+                        } else {
+                            format!("{} câmera(s) detectada(s)", cameras.len())
+                        };
+                        w.lbl_scan_status.set_text(&format!("{summary}."));
                         w.btn_connect.set_sensitive(true);
                         w.lbl_model.set_text(&active.0);
                         if !cam_on.get() {
-                            w.lbl_status.set_text(&format!(
-                                "{} câmera(s) detectada(s) — clique em Conectar câmera",
-                                cameras.len(),
-                            ));
+                            w.lbl_status.set_text(&format!("{summary} — clique em Conectar câmera"));
                         }
                     }
                     suppress.set(false);
@@ -2330,6 +2432,9 @@ fn poll_events(
                     w.lbl_model.set_text(&model);
                     w.lbl_status.set_text(&tr("connected (shutter closed)"));
                 }
+                EngineEv::CameraConnectionFailed(error) => {
+                    w.lbl_status.set_text(&error);
+                }
                 EngineEv::Frame { w: fw, h: fh, rgba, measured_fps } => {
                     let stride = (fw * 4) as usize;
                     let bytes = glib::Bytes::from_owned(rgba);
@@ -2343,6 +2448,19 @@ fn poll_events(
                     w.picture.set_paintable(Some(&tex));
                     w.lbl_fps.set_text(&format!("fps: {measured_fps:.1} — {fw}×{fh}"));
                 }
+                EngineEv::VideoSizes { source, active, next } => {
+                    let dims = |(width, height): (u32, u32)| format!("{width}×{height}");
+                    w.source_size.set_text(&source.map(dims).unwrap_or_else(|| "—".into()));
+                    let text = match active {
+                        Some(size) if size != next => trf(
+                            "Active: {size}. Next activation: {next}.",
+                            &[("size", dims(size)), ("next", dims(next))],
+                        ),
+                        Some(size) => trf("Active: {size}", &[("size", dims(size))]),
+                        None => trf("Next activation: {next}", &[("next", dims(next))]),
+                    };
+                    w.output_size.set_text(&text);
+                }
                 EngineEv::StreamStats { measured_fps } => {
                     w.lbl_fps.set_text(&format!("fps: {measured_fps:.1} — {}", tr("preview suspended")));
                 }
@@ -2354,6 +2472,7 @@ fn poll_events(
                     pan_x,
                     pan_y,
                     out,
+                    webcam_out,
                     autoconnect,
                     video_device: _,
                     liveview,
@@ -2392,17 +2511,9 @@ fn poll_events(
                     #[allow(deprecated)]
                     w.language_combo.set_active_id(Some(&language));
                     #[allow(deprecated)]
-                    w.out_combo.set_active(match out {
-                        Some((1280, 720)) => Some(1),
-                        Some((1920, 1080)) => Some(2),
-                        Some((960, 540)) => Some(3),
-                        Some((720, 1280)) => Some(4),
-                        Some((1080, 1920)) => Some(5),
-                        Some((1080, 1080)) => Some(6),
-                        Some((1440, 1080)) => Some(7),
-                        Some((1080, 1440)) => Some(8),
-                        _ => Some(0),
-                    });
+                    w.out_combo.set_active(Some(size_index(out)));
+                    #[allow(deprecated)]
+                    w.webcam_combo.set_active(Some(size_index(webcam_out)));
                     #[allow(deprecated)]
                     w.vfmt_combo.set_active(match video_format.to_ascii_lowercase().as_str() {
                         "mkv" => Some(1),
@@ -2583,6 +2694,32 @@ fn dlg_fatal(parent: &gtk4::Window, msg: &str) {
 }
 
 /// Linha label+widget do painel "Câmera"
+fn selected_size(index: Option<u32>) -> Option<(u32, u32)> {
+    settings::VIDEO_SIZES.get(index?.checked_sub(1)? as usize).copied()
+}
+
+fn size_index(size: Option<(u32, u32)>) -> u32 {
+    settings::VIDEO_SIZES.iter().position(|&s| Some(s) == size).map_or(0, |i| i as u32 + 1)
+}
+
+#[allow(deprecated)]
+fn size_combo(first: &str) -> gtk4::ComboBoxText {
+    let combo = gtk4::ComboBoxText::new();
+    combo.append_text(first);
+    for &(w, h) in settings::VIDEO_SIZES {
+        let ratio = match (w, h) {
+            (720, 1280) | (1080, 1920) => "9:16",
+            (1080, 1080) => "1:1",
+            (1440, 1080) => "4:3",
+            (1080, 1440) => "3:4",
+            _ => "16:9",
+        };
+        combo.append_text(&format!("{w}×{h} — {ratio}"));
+    }
+    combo.set_active(Some(0));
+    combo
+}
+
 fn ui_row(label: &str, w: &impl IsA<gtk4::Widget>) -> gtk4::Box {
     let r = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -2598,6 +2735,14 @@ fn ui_row(label: &str, w: &impl IsA<gtk4::Widget>) -> gtk4::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolution_options_round_trip() {
+        assert_eq!(selected_size(Some(0)), None);
+        for &size in settings::VIDEO_SIZES {
+            assert_eq!(selected_size(Some(size_index(Some(size)))), Some(size));
+        }
+    }
 
     fn leaf(name: &str, label: &str, readonly: bool) -> CfgNode {
         CfgNode {

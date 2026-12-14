@@ -1,7 +1,9 @@
 //! Diagnóstico de cor (paralelo): writer e leitor em threads concorrentes.
 //! A) decode direto do JPEG (referência)  B) RGB→YUYV→loopback→leitor ffmpeg.
 
+#[cfg(target_os = "linux")]
 use lenvix::core::{stream::ensure_loopback, yuv::rgb_to_yuyv};
+#[cfg(target_os = "linux")]
 use std::{
     fs,
     process::Command,
@@ -9,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
 fn mean_channels(png: &str) -> [f64; 3] {
     // decodifica PNG → rawvideo rgb24 e média por canal
     let out = Command::new("ffmpeg")
@@ -31,6 +34,13 @@ fn mean_channels(png: &str) -> [f64; 3] {
     [r / n as f64, g / n as f64, b / n as f64]
 }
 
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("yuvdiag requires Linux V4L2.");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "linux")]
 fn main() {
     let jpeg = fs::read("/tmp/lenvix-poc-preview.jpeg").expect("jpeg referência");
 

@@ -4,6 +4,11 @@
 
 use std::path::PathBuf;
 
+pub const VIDEO_SIZES: &[(u32, u32)] = &[
+    (1280, 720), (1920, 1080), (960, 540), (720, 1280),
+    (1080, 1920), (1080, 1080), (1440, 1080), (1080, 1440),
+];
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub fps: u32,
@@ -13,6 +18,7 @@ pub struct Settings {
     pub pan_x: i16,
     pub pan_y: i16,
     pub out: Option<(u32, u32)>,
+    pub webcam_out: Option<(u32, u32)>,
     pub autoconnect: bool,
     pub video_device: u32,
     pub audio_source: String,
@@ -38,7 +44,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             fps: 30,
-            webcam: true,
+            webcam_out: None,
+            webcam: cfg!(target_os = "linux"),
             mirror: false,
             zoom: 1.0,
             pan_x: 0,
@@ -46,7 +53,7 @@ impl Default for Settings {
             out: Some((1920, 1080)), // 16:9 por padrão!
             autoconnect: false,
             video_device: 9,
-            audio_source: "default".into(),
+            audio_source: if cfg!(windows) { "none" } else { "default" }.into(),
             video_format: "mp4".into(),
             visible_controls: default_visible_controls(),
             language: String::new(),
@@ -55,7 +62,7 @@ impl Default for Settings {
             blur_density: 40,
             background_image: String::new(),
             use_gpu: true,
-            keep_in_background: true,
+            keep_in_background: cfg!(target_os = "linux"),
         }
     }
 }
@@ -74,11 +81,20 @@ pub fn default_visible_controls() -> Vec<String> {
 
 /// Pasta de config do app: $XDG_CONFIG_HOME/lenvix (fallback ~/.config/lenvix,
 /// /tmp quando HOME indisponível). Usada também pelo log de disco.
+#[cfg(not(windows))]
 pub fn dir() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")
         .or_else(|_| std::env::var("HOME").map(|h| format!("{h}/.config")))
         .unwrap_or_else(|_| "/tmp".into());
     PathBuf::from(base).join("lenvix")
+}
+
+#[cfg(windows)]
+pub fn dir() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(gtk4::glib::user_config_dir)
+        .join("lenvix")
 }
 
 pub fn path() -> PathBuf {
@@ -129,6 +145,12 @@ pub fn load() -> Settings {
                 if let Ok(p) = v.parse::<i16>() {
                     s.pan_y = p.clamp(-100, 100);
                 }
+            }
+            "webcam_out" => {
+                s.webcam_out = v.split_once('x').and_then(|(w, h)| {
+                    let size = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+                    VIDEO_SIZES.contains(&size).then_some(size)
+                });
             }
             "out_w" => ow = v.parse::<u32>().ok().map(|w| w & !1),
             "out_h" => oh = v.parse::<u32>().ok().map(|h| h & !1),
@@ -196,7 +218,11 @@ pub fn load() -> Settings {
             _ => {}
         }
     }
-    s.out = ow.zip(oh).filter(|(w, h)| *w >= 64 && *h >= 64).or(Some((1920, 1080)));
+    s.out = match ow.zip(oh) {
+        Some((0, 0)) => None,
+        Some((w, h)) if w >= 64 && h >= 64 => Some((w, h)),
+        _ => s.out,
+    };
     s
 }
 
@@ -209,7 +235,7 @@ pub fn save(s: &Settings) {
     let txt = format!(
         "# lenvix — configurações do app (gerado automaticamente)\n\
          fps={}\nwebcam={}\nmirror={}\nzoom={:.3}\npan_x={}\npan_y={}\n\
-         out_w={}\nout_h={}\nautoconnect={}\nvideo_device={}\n\
+         out_w={}\nout_h={}\nwebcam_out={}\nautoconnect={}\nvideo_device={}\n\
          audio_source={}\nvideo_format={}\nvisible_controls={}\nlanguage={}\nauto_suspend_preview={}\n\
          background_mode={}\nblur_density={}\nbackground_image={}\nuse_gpu={}\nkeep_in_background={}\n",
         s.fps,
@@ -220,6 +246,7 @@ pub fn save(s: &Settings) {
         s.pan_y,
         s.out.map_or(0, |(w, _)| w),
         s.out.map_or(0, |(_, h)| h),
+        s.webcam_out.map_or_else(|| "auto".to_owned(), |(w, h)| format!("{w}x{h}")),
         s.autoconnect,
         s.video_device,
         s.audio_source,

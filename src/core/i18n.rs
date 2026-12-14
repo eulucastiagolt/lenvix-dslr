@@ -73,6 +73,19 @@ fn lang_candidates(explicit: Option<&str>) -> Vec<String> {
         add(l.trim(), &mut out);
         return out;
     }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, size: i32) -> i32;
+        }
+        let mut name = [0u16; 85];
+        let len = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+        if len > 1 {
+            add(&String::from_utf16_lossy(&name[..len as usize - 1]), &mut out);
+            return out;
+        }
+    }
     for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(key) {
             add(&v, &mut out);

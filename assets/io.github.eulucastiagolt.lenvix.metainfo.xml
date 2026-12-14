@@ -27,6 +27,47 @@
     <binary>lenvix</binary>
   </provides>
   <releases>
+    <release version="1.0.13" date="2026-12-14">
+      <description><p>Load Canon runtime libraries from private Windows and Linux packages and report their location in diagnostics.</p></description>
+    </release>
+    <release version="1.0.12" date="2026-12-14">
+      <description><p>Detect the extracted Canon EDSDK package on Linux x86-64.</p></description>
+    </release>
+    <release version="1.0.11" date="2026-12-14">
+      <description><p>Add experimental loading of a separately installed Canon EDSDK on Linux x86-64.</p></description>
+    </release>
+    <release version="1.0.10" date="2026-12-14">
+      <description><p>Change processing resolution without reopening the virtual camera on Windows and Linux.</p></description>
+    </release>
+    <release version="1.0.9" date="2026-12-14">
+      <description><p>Keep Windows virtual camera video visible when starting Live View in Native mode.</p></description>
+    </release>
+    <release version="1.0.8" date="2026-12-14">
+      <description><p>Follow the Windows app theme, align camera controls and display Canon half-stop values.</p></description>
+    </release>
+    <release version="1.0.7" date="2026-12-14">
+      <description><p>Windows users can now send Live View to the built-in Lenvix virtual camera.</p></description>
+    </release>
+    <release version="1.0.6" date="2026-12-14">
+      <description>
+        <p>Adiciona integração opcional com o Canon EDSDK no Windows x64 para Live View, ajustes de exposição e transferência de fotos.</p>
+      </description>
+    </release>
+    <release version="1.0.5" date="2026-12-14">
+      <description>
+        <p>Melhora a detecção do idioma no Windows e traduz mensagens de acesso USB, controles da câmera e ações da galeria para português do Brasil.</p>
+      </description>
+    </release>
+    <release version="1.0.4" date="2026-12-14">
+      <description>
+        <p>Corrige a seleção da toolchain UCRT64 no PowerShell e o estado da conexão quando a câmera recusa acesso USB.</p>
+      </description>
+    </release>
+    <release version="1.0.3" date="2026-12-14">
+      <description>
+        <p>Primeira versão portátil para Windows x64, com preview ao vivo, controles da câmera e captura de fotos via libgphoto2.</p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-11-14">
       <description>
         <p>Corrige a autenticação para preparar a webcam virtual ao iniciar pelo AppImage.</p>
