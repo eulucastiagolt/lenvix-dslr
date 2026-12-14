@@ -57,3 +57,7 @@ stage="$(cygpath -aw "$work")"
 windows_tar="$(cygpath -u "$WINDIR")/System32/tar.exe"
 MSYS2_ARG_CONV_EXCL='*' "$windows_tar" -a -cf "$archive" -C "$stage" "$name"
 printf '%s\n' "$out/$name.zip"
+if [[ ${1:-} == --installer ]]; then
+    makensis -V2 "-DBUNDLE=$(cygpath -aw "$bundle")" "-DOUTPUT=$(cygpath -aw "$out/$name-setup.exe")" "-DVERSION=$version" packaging/windows/installer.nsi
+    printf '%s\n' "$out/$name-setup.exe"
+fi

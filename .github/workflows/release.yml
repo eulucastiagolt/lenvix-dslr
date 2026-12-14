@@ -99,3 +99,4 @@ jobs:
             dist/*.zsync
             dist/*.pkg.tar.zst
             dist/*-windows-x86_64.zip
+            dist/*-windows-x86_64-setup.exe

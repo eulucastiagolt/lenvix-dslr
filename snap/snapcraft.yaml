@@ -1,6 +1,6 @@
 name: lenvix
 base: core24
-version: '1.0.13'
+version: '1.0.14'
 summary: DSLR and mirrorless live preview, controls and virtual webcam
 description: |
   Lenvix is a high-performance desktop application written in Rust that turns

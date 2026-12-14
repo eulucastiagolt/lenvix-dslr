@@ -53,7 +53,9 @@ Drawing inspiration from both **Entangle** (precise camera controls, tethering, 
 
 ### Windows x64 (preview)
 
-Extract `Lenvix-v1.0.13-windows-x86_64.zip` and open `bin\lenvix.exe`. Keep the extracted folders together. From PowerShell in the extracted folder, run `.\bin\lenvix.exe --status` to check the Canon EDSDK and libgphoto2 camera lists.
+Run `bun run build` on the target system. On Windows, `bun run build:windows` creates a portable ZIP and `dist/Lenvix-v1.0.14-windows-x86_64-setup.exe`. Close Lenvix and video apps before installing or removing. Setup creates a Start menu shortcut and registers the virtual camera for the current user. Uninstall via Windows Settings. The installer uses the same camera registration as the portable build. On Linux x86-64, `bun run build:linux` creates an AppImage. Use `bun run dist` on Linux for all Linux formats with their packaging tools installed.
+
+Extract `Lenvix-v1.0.14-windows-x86_64.zip` and open `bin\lenvix.exe`. Keep the extracted folders together. From PowerShell in the extracted folder, run `.\bin\lenvix.exe --status` to check the Canon EDSDK and libgphoto2 camera lists.
 
 **Windows virtual camera** — Run `Install-Camera.cmd` once from the extracted folder. Restart your 64-bit DirectShow app. Start Live View, turn on Virtual webcam and select **Lenvix** in your meeting app. See the resolution controls below. Run `Remove-Camera.cmd` to unregister it. For development, run `bash packaging/windows/build-camera.sh target/camera` from UCRT64 and use the scripts in `target/camera`.
 
@@ -80,7 +82,7 @@ The libgphoto2 backend requires a driver that libusb can access, such as WinUSB.
 To build from source, open the [MSYS2 UCRT64 shell](https://www.msys2.org/docs/environments/) in the repository and run:
 
 ```bash
-pacman -S --needed mingw-w64-ucrt-x86_64-{rust,clang,gcc,pkgconf,gtk4,libgphoto2,adwaita-icon-theme}
+pacman -S --needed mingw-w64-ucrt-x86_64-{rust,clang,gcc,pkgconf,gtk4,libgphoto2,adwaita-icon-theme,nsis}
 export LIBCLANG_PATH="$(cygpath -am /ucrt64/bin)"
 cargo run --locked
 ```

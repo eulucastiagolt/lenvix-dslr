@@ -6,6 +6,11 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const args = process.argv.slice(process.argv[2] === "--" ? 3 : 2);
 const options = { cwd: root, stdio: "inherit" };
+const build = args[0] === "--package" ? args[1] : null;
+if (build && build !== "native" && build !== process.platform) {
+  console.error("Execute build:windows no Windows ou build:linux no Linux.");
+  process.exit(1);
+}
 
 let child;
 if (process.platform === "win32") {
@@ -27,12 +32,22 @@ if (process.platform === "win32") {
   if (msys === join(local, "msys64") && !env.CARGO_HOME && existsSync(join(local, "cargo-cache"))) {
     env.CARGO_HOME = join(local, "cargo-cache");
   }
+  if (build && !existsSync(join(msys, "ucrt64/bin/makensis.exe"))) {
+    console.error("No MSYS2 UCRT64, execute pacman -S --needed mingw-w64-ucrt-x86_64-nsis");
+    process.exit(1);
+  }
   child = spawn(join(msys, "usr", "bin", "bash.exe"), [
     "-lc",
+    build ? 'exec bash packaging/windows/build-portable.sh --installer' :
     'export LIBCLANG_PATH="${LIBCLANG_PATH:-$(cygpath -am /ucrt64/bin)}"; exec /ucrt64/bin/cargo run --release -- "$@"',
     "lenvix",
     ...args,
   ], { ...options, env });
+} else if (build && process.platform === "linux") {
+  child = spawn("bash", ["-c", "cargo build --locked --release --bin lenvix && bash packaging/appimage/build-appimage.sh"], options);
+} else if (build) {
+  console.error("Plataforma sem pacote disponível.");
+  process.exit(1);
 } else {
   child = spawn("cargo", ["run", "--release", "--", ...args], options);
 }

@@ -1,6 +1,6 @@
 [package]
 name = "lenvix"
-version = "1.0.13"
+version = "1.0.14"
 edition = "2024"
 description = "DSLR/mirrorless live preview and camera controls with virtual webcam on Linux"
 default-run = "lenvix"

@@ -27,6 +27,9 @@
     <binary>lenvix</binary>
   </provides>
   <releases>
+    <release version="1.0.14" date="2026-12-14">
+      <description><p>Add a Windows installer and native package build commands for Windows and Linux.</p></description>
+    </release>
     <release version="1.0.13" date="2026-12-14">
       <description><p>Load Canon runtime libraries from private Windows and Linux packages and report their location in diagnostics.</p></description>
     </release>
