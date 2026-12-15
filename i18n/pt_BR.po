@@ -137,11 +137,11 @@ msgstr "Idioma:"
 msgid "System (default)"
 msgstr "Sistema (padrão)"
 
-msgid "Auto-suspend preview when minimized or inactive"
-msgstr "Suspender preview automaticamente ao minimizar ou perder foco"
+msgid "Pause preview when minimized or inactive"
+msgstr "Pausar prévia ao minimizar ou perder o foco"
 
-msgid "Saves CPU and RAM by pausing preview rendering when the window loses focus."
-msgstr "Economiza CPU e memória RAM pausando a renderização do preview quando a janela perde o foco."
+msgid "Pause the preview when Lenvix loses focus. The virtual camera and recording stay active."
+msgstr "Pausa a prévia quando o Lenvix perde o foco. A câmera virtual e a gravação continuam ativas."
 
 msgid "Close"
 msgstr "Fechar"
@@ -550,8 +550,11 @@ msgstr "A seleção de dispositivo exige Linux. No Windows, ative a câmera virt
 msgid "Another Lenvix window is using the virtual camera."
 msgstr "Outra janela do Lenvix está usando a câmera virtual."
 
-msgid "Run Install-Camera.cmd from the Lenvix folder and try again."
-msgstr "Execute Install-Camera.cmd na pasta do Lenvix e tente novamente."
+msgid "Reinstall Lenvix to repair the system camera."
+msgstr "Reinstale o Lenvix para reparar a câmera virtual do sistema."
+
+msgid "Could not register the Lenvix virtual camera."
+msgstr "Não foi possível registrar a câmera virtual do Lenvix."
 
 msgid "Invalid virtual camera frame size."
 msgstr "Tamanho de imagem inválido para a câmera virtual."

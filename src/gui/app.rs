@@ -2,7 +2,7 @@
 //! tree, fiel ao Entangle), captura + download e galeria da sessão.
 //!
 //! Padrão (gtk-rs): a GUI lê eventos do core-camera num único timeout_add_local
-//! e manda comandos; o frame chega como RGBA e vira `gdk::MemoryTexture`.
+//! e manda comandos; o frame chega como RGB e vira `gdk::MemoryTexture`.
 
 use crate::core::camera::{self, CameraEngine, EngineCmd, EngineEv};
 use crate::core::config::{CfgKind, CfgNode, CfgValue};
@@ -145,6 +145,22 @@ pub fn activate(app: &gtk4::Application) {
     if let Some(window) = app.active_window() {
         window.present();
         return;
+    }
+
+    #[cfg(windows)]
+    if let Some(display) = gdk::Display::default() {
+        let theme = gtk4::IconTheme::for_display(&display);
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(root) = exe.parent().and_then(|dir| dir.parent())
+        {
+            let icons = root.join("share/icons");
+            if icons.is_dir() {
+                theme.add_search_path(icons);
+            } else {
+                theme.add_search_path(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"));
+            }
+        }
+        gtk4::Window::set_default_icon_name("io.github.eulucastiagolt.lenvix");
     }
 
     let window = gtk4::ApplicationWindow::builder()
@@ -376,7 +392,13 @@ pub fn activate(app: &gtk4::Application) {
     let (action_tx, action_rx) = crossbeam_channel::unbounded();
     #[cfg(target_os = "linux")]
     let tray_webcam = crate::tray::LenvixTray::spawn(action_tx, settings::load().webcam);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let tray = crate::tray::LenvixTray::spawn(action_tx, settings::load().webcam);
+    #[cfg(windows)]
+    let tray_webcam = tray.webcam.clone();
+    #[cfg(windows)]
+    let tray_ready = tray.ready.clone();
+    #[cfg(not(any(windows, target_os = "linux")))]
     let tray_webcam = {
         drop(action_tx);
         Arc::new(AtomicBool::new(false))
@@ -384,6 +406,8 @@ pub fn activate(app: &gtk4::Application) {
 
     let engine_shutdown = engine.clone();
     app.connect_shutdown(move |_| {
+        #[cfg(windows)]
+        tray.stop();
         engine_shutdown.borrow().stop_authentication();
         #[cfg(target_os = "linux")]
         agent.borrow_mut().take();
@@ -574,11 +598,11 @@ pub fn activate(app: &gtk4::Application) {
         .halign(Align::End)
         .valign(Align::Center)
         .build();
-    let lbl_suspend = gtk4::Label::new(Some(&tr("Auto-suspend preview when minimized or inactive")));
+    let lbl_suspend = gtk4::Label::new(Some(&tr("Pause preview when minimized or inactive")));
     lbl_suspend.set_halign(Align::Start);
     lbl_suspend.set_hexpand(true);
-    lbl_suspend.set_tooltip_text(Some(&tr("Saves CPU and RAM by pausing preview rendering when the window loses focus.")));
-    sw_auto_suspend.set_tooltip_text(Some(&tr("Saves CPU and RAM by pausing preview rendering when the window loses focus.")));
+    lbl_suspend.set_tooltip_text(Some(&tr("Pause the preview when Lenvix loses focus. The virtual camera and recording stay active.")));
+    sw_auto_suspend.set_tooltip_text(Some(&tr("Pause the preview when Lenvix loses focus. The virtual camera and recording stay active.")));
     suspend_row.append(&lbl_suspend);
     suspend_row.append(&sw_auto_suspend);
 
@@ -648,7 +672,7 @@ pub fn activate(app: &gtk4::Application) {
     set_box.append(&lang_row);
     set_box.append(&suspend_row);
     set_box.append(&gpu_row);
-    if cfg!(target_os = "linux") {
+    if cfg!(any(windows, target_os = "linux")) {
         set_box.append(&bg_row);
     }
     set_box.append(&lbl_ver);
@@ -1177,12 +1201,13 @@ pub fn activate(app: &gtk4::Application) {
     }
 
     // ------- painel de preview (FR-05) -------
-    let picture = gtk4::Picture::builder().content_fit(gtk4::ContentFit::ScaleDown).build();
+    let picture = gtk4::Picture::builder().content_fit(gtk4::ContentFit::Contain).build();
     let lbl_fps = gtk4::Label::builder()
         .label("fps: –")
         .halign(Align::End)
         .css_classes(["dim-label"])
         .build();
+    source_row.append(&lbl_fps);
 
     let preview_stack = gtk4::Stack::new();
     preview_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
@@ -1258,7 +1283,7 @@ pub fn activate(app: &gtk4::Application) {
                 picture.set_paintable(None::<&gdk::Paintable>); // Libera texturas GPU e RAM imediatamente
                 btn_toggle_preview.set_icon_name("view-conceal-symbolic");
                 btn_toggle_preview.set_tooltip_text(Some(&tr("Show preview")));
-                lbl_fps.set_text(&tr("preview suspended"));
+                lbl_fps.set_text("—");
                 let _ = cmd_tx.send(EngineCmd::SetGuiPreviewActive(false));
             } else if !should_hide && !currently_active {
                 is_preview_active.set(true);
@@ -1291,8 +1316,8 @@ pub fn activate(app: &gtk4::Application) {
     }
 
     let check_window_state = {
-        let window = window.clone();
         let settings_win = settings_win.clone();
+        let window = window.clone();
         let auto_suspend_enabled = auto_suspend_enabled.clone();
         let auto_suspended = auto_suspended.clone();
         let update_preview = update_preview_state.clone();
@@ -1308,9 +1333,9 @@ pub fn activate(app: &gtk4::Application) {
 
             let is_visible = window.is_visible();
             let is_suspended = window.is_suspended();
-            let is_active = window.is_active() || settings_win.is_active();
 
-            let should_auto_suspend = !is_visible || is_suspended || !is_active;
+            let has_focus = window.is_active() || settings_win.is_active();
+            let should_auto_suspend = !is_visible || is_suspended || !has_focus;
             if auto_suspended.get() != should_auto_suspend {
                 auto_suspended.set(should_auto_suspend);
                 update_preview();
@@ -1320,9 +1345,11 @@ pub fn activate(app: &gtk4::Application) {
 
     {
         let check_state = check_window_state.clone();
-        window.connect_is_active_notify(move |_| {
-            check_state();
-        });
+        window.connect_is_active_notify(move |_| check_state());
+    }
+    {
+        let check_state = check_window_state.clone();
+        settings_win.connect_is_active_notify(move |_| check_state());
     }
     {
         let check_state = check_window_state.clone();
@@ -1333,12 +1360,6 @@ pub fn activate(app: &gtk4::Application) {
     {
         let check_state = check_window_state.clone();
         window.connect_suspended_notify(move |_| {
-            check_state();
-        });
-    }
-    {
-        let check_state = check_window_state.clone();
-        settings_win.connect_is_active_notify(move |_| {
             check_state();
         });
     }
@@ -1373,7 +1394,7 @@ pub fn activate(app: &gtk4::Application) {
         });
     }
 
-    let keep_in_background_state = Rc::new(std::cell::Cell::new(true));
+    let keep_in_background_state = Rc::new(std::cell::Cell::new(settings::load().keep_in_background));
 
     {
         let cmd_tx = engine.borrow().cmd_tx.clone();
@@ -1684,7 +1705,11 @@ pub fn activate(app: &gtk4::Application) {
     let app_close = app.clone();
     let window_close = window.clone();
     window.connect_close_request(move |_| {
-        if cfg!(target_os = "linux") && keep_in_bg_close.get() {
+        #[cfg(windows)]
+        let can_hide = tray_ready.load(Ordering::Acquire);
+        #[cfg(not(windows))]
+        let can_hide = cfg!(target_os = "linux");
+        if can_hide && keep_in_bg_close.get() {
             window_close.set_visible(false);
             glib::Propagation::Stop
         } else {
@@ -1703,7 +1728,7 @@ pub fn activate(app: &gtk4::Application) {
     refresh_gallery(&w);
 
     // loop de eventos (única fonte de verdade: core-camera + tray)
-    poll_events(app, &window, engine, action_rx, tray_webcam, w, cam_on, live_on, is_recording, cameras_data, suppress, visible_state, last_tree, auto_suspend_enabled);
+    poll_events(app, &window, engine, action_rx, tray_webcam, w, cam_on, live_on, is_recording, cameras_data, suppress, visible_state, last_tree, auto_suspend_enabled, is_preview_active);
 }
 
 // ------------ painel dinâmico de configurações -------------------------------
@@ -2293,11 +2318,45 @@ fn poll_events(
     visible_state: Rc<RefCell<Vec<String>>>,
     last_tree: Rc<RefCell<Vec<CfgNode>>>,
     auto_suspend_enabled: Rc<std::cell::Cell<bool>>,
+    is_preview_active: Rc<std::cell::Cell<bool>>,
 ) {
     let app = app.clone();
     let engine = engine.clone();
     let window = window.clone();
     let ev_rx = engine.borrow().ev_rx.clone();
+    let preview = camera::PreviewTarget::default();
+    let _ = engine.borrow().cmd_tx.send(EngineCmd::PreviewTarget(preview.clone()));
+    let fps_label = w.lbl_fps.clone();
+    let since = std::cell::Cell::new(std::time::Instant::now());
+    let displayed = std::cell::Cell::new(0u32);
+    let live = live_on.clone();
+    let preview_active = is_preview_active.clone();
+    w.picture.add_tick_callback(move |picture, _| {
+        if !preview_active.get() || !live.get() {
+            preview.take();
+            displayed.set(0);
+            since.set(std::time::Instant::now());
+            return glib::ControlFlow::Continue;
+        }
+        if let Some((width, height, rgb)) = preview.take() {
+            let texture = gdk::MemoryTexture::new(
+                width as i32,
+                height as i32,
+                gdk::MemoryFormat::R8g8b8,
+                &glib::Bytes::from_owned(rgb),
+                width as usize * 3,
+            );
+            picture.set_paintable(Some(&texture));
+            displayed.set(displayed.get() + 1);
+        }
+        let elapsed = since.get().elapsed().as_secs_f64();
+        if elapsed >= 1.0 {
+            fps_label.set_text(&format!("{:.0} fps", f64::from(displayed.get()) / elapsed));
+            displayed.set(0);
+            since.set(std::time::Instant::now());
+        }
+        glib::ControlFlow::Continue
+    });
 
     let pending_scroll = Rc::new(std::cell::Cell::new(None::<f64>));
     let ps_notify = pending_scroll.clone();
@@ -2307,11 +2366,14 @@ fn poll_events(
         }
     });
 
-    glib::timeout_add_local(Duration::from_millis(20), move || {
+    glib::timeout_add_local(Duration::from_millis(8), move || {
         // ações da tray (delegadas para a thread GTK)
         for act in action_rx.try_iter() {
             match act {
-                UiAction::ShowWindow => window.set_visible(true),
+                UiAction::ShowWindow => {
+                    window.unminimize();
+                    window.present();
+                }
                 UiAction::SetWebcam(on) => {
                     if engine.borrow().cmd_tx.send(EngineCmd::SetWebcam(on)).is_ok() && on {
                         w.lbl_webctr.set_text(&tr("webcam: preparing…"));
@@ -2435,21 +2497,24 @@ fn poll_events(
                 EngineEv::CameraConnectionFailed(error) => {
                     w.lbl_status.set_text(&error);
                 }
-                EngineEv::Frame { w: fw, h: fh, rgba, measured_fps } => {
-                    let stride = (fw * 4) as usize;
-                    let bytes = glib::Bytes::from_owned(rgba);
+                EngineEv::Frame { w: fw, h: fh, rgb, .. } => {
+                    if !is_preview_active.get() {
+                        continue;
+                    }
+                    let stride = (fw * 3) as usize;
+                    let bytes = glib::Bytes::from_owned(rgb);
                     let tex = gdk::MemoryTexture::new(
                         fw as i32,
                         fh as i32,
-                        gdk::MemoryFormat::R8g8b8a8,
+                        gdk::MemoryFormat::R8g8b8,
                         &bytes,
                         stride,
                     );
                     w.picture.set_paintable(Some(&tex));
-                    w.lbl_fps.set_text(&format!("fps: {measured_fps:.1} — {fw}×{fh}"));
                 }
                 EngineEv::VideoSizes { source, active, next } => {
                     let dims = |(width, height): (u32, u32)| format!("{width}×{height}");
+                    if source.is_none() { w.lbl_fps.set_text("—"); }
                     w.source_size.set_text(&source.map(dims).unwrap_or_else(|| "—".into()));
                     let text = match active {
                         Some(size) if size != next => trf(
@@ -2461,9 +2526,7 @@ fn poll_events(
                     };
                     w.output_size.set_text(&text);
                 }
-                EngineEv::StreamStats { measured_fps } => {
-                    w.lbl_fps.set_text(&format!("fps: {measured_fps:.1} — {}", tr("preview suspended")));
-                }
+                EngineEv::StreamStats { .. } => {}
                 EngineEv::AppState {
                     fps,
                     webcam,

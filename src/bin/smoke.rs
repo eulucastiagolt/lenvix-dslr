@@ -185,10 +185,10 @@ fn probe_live(engine: &CameraEngine) -> Result<(), String> {
     while Instant::now() < deadline {
         match engine.ev_rx.recv_deadline(deadline).map_err(|e| e.to_string())? {
             EngineEv::LiveViewStatus(true) => active = true,
-            EngineEv::Frame { w, h, rgba, .. } if active && rgba.len() == (w * h * 4) as usize => {
+            EngineEv::Frame { w, h, rgb, .. } if active && rgb.len() == (w * h * 3) as usize => {
                 frames += 1;
                 if frames == 30 {
-                    println!("Live View: {frames} quadros RGBA, {w}×{h}");
+                    println!("Live View: {frames} quadros RGB, {w}×{h}");
                     engine.cmd_tx.send(EngineCmd::SetLiveView(false)).map_err(|e| e.to_string())?;
                 }
             }

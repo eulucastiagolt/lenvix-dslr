@@ -2,6 +2,8 @@
 //!
 //! Camadas: main → tray (SNI) + core-camera (thread gphoto2) + GUI (GTK4).
 
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use lenvix::{
     core::{i18n, settings},
     gui::{self, app::activate},
@@ -31,7 +33,20 @@ fn main() {
 
     // Comandos CLI (--status, --help, --version, --add-loopback)
     if args.len() >= 2 {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
         match args[1].as_str() {
+            #[cfg(windows)]
+            "--register-camera" => {
+                if let Err(error) = lenvix::core::stream::register_camera() {
+                    eprintln!("Lenvix: {error}");
+                    std::process::exit(1);
+                }
+                return;
+            }
             #[cfg(target_os = "linux")]
             "--add-loopback" => {
                 let Some(nr) = args.get(2).and_then(|s| s.parse::<i32>().ok()).filter(|nr| *nr >= -1) else {
@@ -91,6 +106,10 @@ fn main() {
     // i18n: carrega idioma explícito ou detecta via ambiente (fallback inglês)
     i18n::init(Some(&lenvix::core::settings::load().language));
 
+    #[cfg(windows)]
+    if let Err(error) = lenvix::core::stream::register_camera() {
+        eprintln!("Lenvix: {error}");
+    }
     let app = gtk4::Application::new(Some(gui::app::APP_ID), ApplicationFlags::NON_UNIQUE);
     app.connect_activate(activate);
 

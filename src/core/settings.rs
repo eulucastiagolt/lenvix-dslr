@@ -62,7 +62,7 @@ impl Default for Settings {
             blur_density: 40,
             background_image: String::new(),
             use_gpu: true,
-            keep_in_background: cfg!(target_os = "linux"),
+            keep_in_background: cfg!(any(windows, target_os = "linux")),
         }
     }
 }
@@ -210,7 +210,12 @@ pub fn load() -> Settings {
                     s.use_gpu = b;
                 }
             }
-            "keep_in_background" => {
+            "keep_in_background" if !cfg!(windows) => {
+                if let Ok(b) = v.parse::<bool>() {
+                    s.keep_in_background = b;
+                }
+            }
+            "windows_keep_in_background" if cfg!(windows) => {
                 if let Ok(b) = v.parse::<bool>() {
                     s.keep_in_background = b;
                 }
@@ -237,7 +242,7 @@ pub fn save(s: &Settings) {
          fps={}\nwebcam={}\nmirror={}\nzoom={:.3}\npan_x={}\npan_y={}\n\
          out_w={}\nout_h={}\nwebcam_out={}\nautoconnect={}\nvideo_device={}\n\
          audio_source={}\nvideo_format={}\nvisible_controls={}\nlanguage={}\nauto_suspend_preview={}\n\
-         background_mode={}\nblur_density={}\nbackground_image={}\nuse_gpu={}\nkeep_in_background={}\n",
+         background_mode={}\nblur_density={}\nbackground_image={}\nuse_gpu={}\n{}={}\n",
         s.fps,
         s.webcam,
         s.mirror,
@@ -258,6 +263,7 @@ pub fn save(s: &Settings) {
         s.blur_density,
         s.background_image,
         s.use_gpu,
+        if cfg!(windows) { "windows_keep_in_background" } else { "keep_in_background" },
         s.keep_in_background,
     );
     let tmp = dir.join("settings.conf.tmp");

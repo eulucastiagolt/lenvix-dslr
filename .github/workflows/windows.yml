@@ -53,6 +53,26 @@ jobs:
             throw "The portable build could not enumerate cameras."
           }
 
+      - name: Verify machine-wide camera registration
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist/Lenvix-*-windows-x86_64-setup.exe
+          $root = Join-Path $env:ProgramFiles 'Lenvix'
+          $id = '{DAE6571C-2526-46BD-AB67-6AA1E03E5D48}'
+          $cls = "Software\Classes\CLSID\$id\InprocServer32"
+          $instance = "Software\Classes\CLSID\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\Instance\$id"
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode) { throw "Setup failed: $($install.ExitCode)" }
+          $dll = (Get-Item -LiteralPath "HKLM:\$cls").GetValue('')
+          if (!(Test-Path -LiteralPath $dll) -or (Split-Path $dll) -ne "$root\Camera") { throw 'Unexpected filter DLL' }
+          if ((Get-ItemProperty -LiteralPath "HKLM:\$instance").FriendlyName -ne 'Lenvix') { throw 'Missing camera' }
+          $app = Start-Process -FilePath "$root\runtime\bin\lenvix.exe" -ArgumentList '--register-camera' -Wait -PassThru -WindowStyle Hidden
+          if ($app.ExitCode -or (Test-Path -LiteralPath "HKCU:\$cls")) { throw 'Camera registration conflict' }
+          $filter = [Activator]::CreateInstance([type]::GetTypeFromCLSID([guid]$id))
+          [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($filter)
+          $remove = Start-Process -FilePath "$root\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru -WindowStyle Hidden
+          if ($remove.ExitCode -or (Test-Path -LiteralPath "HKLM:\$cls") -or (Test-Path -LiteralPath "HKLM:\$instance")) { throw 'Uninstall failed' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: lenvix-windows-x86_64

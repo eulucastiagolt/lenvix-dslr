@@ -30,6 +30,8 @@ if [[ $out == target/private ]]; then
     bash packaging/stage-edsdk.sh windows "$(cygpath -u "${2:?Expected Windows SDK root}")" "$bundle"
 fi
 cp -rL /ucrt64/share/icons/{Adwaita,AdwaitaLegacy,hicolor} "$bundle/share/icons/"
+mkdir -p "$bundle/share/icons/hicolor/256x256/apps"
+cp assets/io.github.eulucastiagolt.lenvix.png "$bundle/share/icons/hicolor/256x256/apps/"
 cp /ucrt64/share/glib-2.0/schemas/gschemas.compiled "$bundle/share/glib-2.0/schemas/"
 
 camlibs=$(pkg-config --dont-define-prefix --variable=driverdir libgphoto2)

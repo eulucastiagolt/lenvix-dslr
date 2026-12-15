@@ -10,7 +10,11 @@ $dll = Join-Path $folder 'LenvixCamera.dll'
 if ($Remove) {
     $root.DeleteSubKeyTree($instance, $false)
     $root.DeleteSubKeyTree("$classes\$id", $false)
-    if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll }
+    if (Test-Path -LiteralPath $folder) {
+        Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -match '^LenvixCamera(-[0-9a-f]{64})?\.dll$' } | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName
+        }
+    }
     Write-Output 'Lenvix camera removed.'
     return
 }

@@ -187,23 +187,114 @@ impl LoopbackWriter {
     }
 }
 
-pub fn ensure_loopback(nr: u32, _: &str) -> Result<LoopbackWriter, String> {
+fn register_values(path: &str, values: &[(&str, &std::ffi::OsStr)]) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<_> = path.encode_utf16().chain([0]).collect();
     let mut key = ptr::null_mut();
-    unsafe {
-        if RegOpenKeyExW(
-            HKEY_CLASSES_ROOT,
-            w!(r"CLSID\{DAE6571C-2526-46BD-AB67-6AA1E03E5D48}\InprocServer32"),
-            0,
-            KEY_READ,
-            &mut key,
-        ) != ERROR_SUCCESS
-        {
-            return Err(tr(
-                "Run Install-Camera.cmd from the Lenvix folder and try again.",
-            ));
-        }
-        RegCloseKey(key);
+    let result = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, path.as_ptr(), &mut key) };
+    if result != ERROR_SUCCESS {
+        return Err(std::io::Error::from_raw_os_error(result as i32));
     }
+    let result = values.iter().try_for_each(|(name, value)| {
+        let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+        let data: Vec<_> = value.encode_wide().chain([0]).collect();
+        let code = unsafe {
+            RegSetValueExW(key, name.as_ptr(), 0, REG_SZ, data.as_ptr().cast(), (data.len() * 2) as u32)
+        };
+        if code == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(std::io::Error::from_raw_os_error(code as i32))
+        }
+    });
+    unsafe { RegCloseKey(key) };
+    result
+}
+
+fn machine_value(key: &str, name: &str) -> Option<std::ffi::OsString> {
+    use std::os::windows::ffi::OsStringExt;
+    let key: Vec<_> = key.encode_utf16().chain([0]).collect();
+    let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+    let mut data = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&data) as u32;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY,
+            ptr::null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if result != ERROR_SUCCESS || bytes < 2 {
+        return None;
+    }
+    Some(std::ffi::OsString::from_wide(&data[..bytes as usize / 2 - 1]))
+}
+
+pub fn register_camera() -> std::io::Result<()> {
+    use gtk4::glib::{ChecksumType, compute_checksum_for_data};
+    use std::{env, ffi::OsStr, fs, io, path::PathBuf};
+    const ID: &str = "{DAE6571C-2526-46BD-AB67-6AA1E03E5D48}";
+    const CATEGORY: &str = "{860BB310-5D01-11D0-BD3B-00A0C911CE86}";
+    let class = format!(r"Software\Classes\CLSID\{ID}");
+    let server = format!(r"{class}\InprocServer32");
+    let instance = format!(r"Software\Classes\CLSID\{CATEGORY}\Instance\{ID}");
+    if let Some(path) = machine_value(&server, "") {
+        let path = PathBuf::from(path);
+        if !path.is_absolute() || !path.is_file()
+            || machine_value(&instance, "CLSID").as_deref() != Some(OsStr::new(ID))
+            || machine_value(&instance, "FriendlyName").as_deref() != Some(OsStr::new(NAME))
+            || machine_value(&server, "ThreadingModel").as_deref() != Some(OsStr::new("Both"))
+        {
+            return Err(io::Error::other(tr("Reinstall Lenvix to repair the system camera.")));
+        }
+        for key in [&instance, &class] {
+            let key: Vec<_> = key.encode_utf16().chain([0]).collect();
+            let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
+            if !matches!(status, ERROR_SUCCESS | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) {
+                return Err(io::Error::from_raw_os_error(status as i32));
+            }
+        }
+        return Ok(());
+    }
+    let exe = env::current_exe()?;
+    let bin = exe.parent().ok_or_else(|| io::Error::other("lenvix.exe"))?;
+    let root = bin.parent().ok_or_else(|| io::Error::other("Lenvix"))?;
+    let source = if bin.ends_with("bin") { root.to_owned() } else { root.join("camera") };
+    let data = fs::read(source.join("LenvixCamera.dll"))?;
+    let hash = compute_checksum_for_data(ChecksumType::Sha256, &data)
+        .ok_or_else(|| io::Error::other("SHA-256"))?;
+    let base = env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("LOCALAPPDATA"))?;
+    let folder = PathBuf::from(base).join("Lenvix").join("Camera");
+    fs::create_dir_all(&folder)?;
+    let dll = folder.join(format!("LenvixCamera-{hash}.dll"));
+    if fs::read(&dll).ok().as_ref() != Some(&data) {
+        let tmp = dll.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, &data)?;
+        if let Err(error) = fs::rename(&tmp, &dll) {
+            let _ = fs::remove_file(tmp);
+            if fs::read(&dll)? != data {
+                return Err(error);
+            }
+        }
+    }
+    register_values(
+        &server,
+        &[("", dll.as_os_str()), ("ThreadingModel", OsStr::new("Both"))],
+    )?;
+    register_values(
+        &instance,
+        &[("CLSID", OsStr::new(ID)), ("FriendlyName", OsStr::new(NAME))],
+    )
+}
+
+pub fn ensure_loopback(nr: u32, _: &str) -> Result<LoopbackWriter, String> {
+    register_camera().map_err(|error| {
+        format!("{} {error}", tr("Could not register the Lenvix virtual camera."))
+    })?;
     Ok(LoopbackWriter {
         nr,
         dims: (0, 0),

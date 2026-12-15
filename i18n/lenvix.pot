@@ -137,10 +137,10 @@ msgstr ""
 msgid "System (default)"
 msgstr ""
 
-msgid "Auto-suspend preview when minimized or inactive"
+msgid "Pause preview when minimized or inactive"
 msgstr ""
 
-msgid "Saves CPU and RAM by pausing preview rendering when the window loses focus."
+msgid "Pause the preview when Lenvix loses focus. The virtual camera and recording stay active."
 msgstr ""
 
 msgid "Close"
@@ -553,7 +553,10 @@ msgstr ""
 msgid "Another Lenvix window is using the virtual camera."
 msgstr ""
 
-msgid "Run Install-Camera.cmd from the Lenvix folder and try again."
+msgid "Reinstall Lenvix to repair the system camera."
+msgstr ""
+
+msgid "Could not register the Lenvix virtual camera."
 msgstr ""
 
 msgid "Invalid virtual camera frame size."

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <dshow.h>
 #include <ks.h>
 #include <ksmedia.h>
@@ -203,12 +204,16 @@ class Camera final : public IBaseFilter,
     auto self = static_cast<Camera *>(ctx);
     Reader reader;
     REFERENCE_TIME t = 0;
-    auto start = GetTickCount64();
+    using Clock = std::chrono::steady_clock;
+    using Tick = std::chrono::duration<REFERENCE_TIME, std::ratio<1, 10000000>>;
+    auto next = Clock::now();
+    HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_MODIFY_STATE | SYNCHRONIZE);
     while (WaitForSingleObject(self->stop, 0) == WAIT_TIMEOUT) {
       if (self->state != State_Running) {
         reader.close();
         Sleep(5);
-        start = GetTickCount64() - t / 10000;
+        next = Clock::now();
         continue;
       }
       IMediaSample *sample = nullptr;
@@ -229,13 +234,24 @@ class Camera final : public IBaseFilter,
       if (FAILED(hr))
         break;
       t = end;
-      auto now = GetTickCount64();
-      auto next = start + t / 10000;
-      if (next > now)
-        WaitForSingleObject(self->stop, (DWORD)(next - now));
-      else if (now - next > 200)
-        start = now - t / 10000;
+      next += std::chrono::duration_cast<Clock::duration>(Tick(self->fmt.period));
+      auto now = Clock::now();
+      auto remaining = std::chrono::duration_cast<Tick>(next - now).count();
+      if (remaining > 0) {
+        LARGE_INTEGER due{};
+        due.QuadPart = -remaining;
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) {
+          HANDLE handles[] = {self->stop, timer};
+          WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        } else {
+          WaitForSingleObject(self->stop, (DWORD)((remaining + 9999) / 10000));
+        }
+      } else if (-remaining >= self->fmt.period) {
+        next = now;
+      }
     }
+    if (timer)
+      CloseHandle(timer);
     return 0;
   }
 

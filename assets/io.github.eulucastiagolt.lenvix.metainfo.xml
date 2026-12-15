@@ -27,6 +27,30 @@
     <binary>lenvix</binary>
   </provides>
   <releases>
+    <release version="1.0.22" date="2026-12-14">
+      <description><p>Register the Windows virtual camera for all users during setup for compatibility with elevated applications.</p></description>
+    </release>
+    <release version="1.0.21" date="2026-12-14">
+      <description><p>Add a Windows system tray menu and an option to keep streaming after closing the window.</p></description>
+    </release>
+    <release version="1.0.20" date="2026-12-14">
+      <description><p>Pause the preview when Lenvix loses focus without interrupting recording or virtual camera output.</p></description>
+    </release>
+    <release version="1.0.19" date="2026-12-14">
+      <description><p>Display the latest preview frame independently from the virtual camera and show preview FPS.</p></description>
+    </release>
+    <release version="1.0.18" date="2026-12-14">
+      <description><p>Use the Lenvix icon for Windows application windows, executables and shortcuts.</p></description>
+    </release>
+    <release version="1.0.17" date="2026-12-14">
+      <description><p>Reduce preview buffering and improve frame timing for the Windows virtual camera.</p></description>
+    </release>
+    <release version="1.0.16" date="2026-12-14">
+      <description><p>Register the Windows virtual camera automatically without replacing DLLs in use.</p></description>
+    </release>
+    <release version="1.0.15" date="2026-12-14">
+      <description><p>Open Lenvix and record video on Windows without extra console windows.</p></description>
+    </release>
     <release version="1.0.14" date="2026-12-14">
       <description><p>Add a Windows installer and native package build commands for Windows and Linux.</p></description>
     </release>

@@ -39,7 +39,7 @@ if (process.platform === "win32") {
   child = spawn(join(msys, "usr", "bin", "bash.exe"), [
     "-lc",
     build ? 'exec bash packaging/windows/build-portable.sh --installer' :
-    'export LIBCLANG_PATH="${LIBCLANG_PATH:-$(cygpath -am /ucrt64/bin)}"; exec /ucrt64/bin/cargo run --release -- "$@"',
+    'export LIBCLANG_PATH="${LIBCLANG_PATH:-$(cygpath -am /ucrt64/bin)}"; bash packaging/windows/build-camera.sh "${CARGO_TARGET_DIR:-target}/camera" && exec /ucrt64/bin/cargo run --release -- "$@"',
     "lenvix",
     ...args,
   ], { ...options, env });

@@ -5,6 +5,8 @@
 //!   → escala para o tamanho de saída escolhido (ex.: 1280×720 p/ OBS 16:9).
 //! dimensões sempre pares (YUYV 4:2:2 precisa de pares de pixels).
 
+use rayon::prelude::*;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Transform {
     /// 1.0 = sem zoom; 2.0 = metade da área
@@ -31,10 +33,7 @@ impl Transform {
 
 /// crop+escala. Retorna (w, h, rgb novo). A fonte NÃO é modificada.
 #[allow(clippy::too_many_lines)]
-pub fn apply(src: &[u8], sw: u32, sh: u32, t: &Transform) -> (u32, u32, Vec<u8>) {
-    if t.native() {
-        return (sw, sh, src.to_vec());
-    }
+fn crop(sw: u32, sh: u32, t: &Transform) -> (usize, usize, u32, u32) {
     let (ow, oh) = t.out.unwrap_or((sw, sh));
     // saída definida? recorta-cobre (crop-fill) no aspecto da SAÍDA, sem
     // distorção: maior retângulo do aspecto alvo dentro do frame, depois
@@ -71,26 +70,46 @@ pub fn apply(src: &[u8], sw: u32, sh: u32, t: &Transform) -> (u32, u32, Vec<u8>)
         .clamp(0, (sh - ch0) as i32)
         & !1;
 
+    (crop_x as usize, crop_y as usize, cw0, ch0)
+}
+
+pub(super) fn preview_crop(src: &[u8], sw: u32, sh: u32, t: &Transform) -> Option<(u32, u32, Vec<u8>)> {
+    let (ow, oh) = t.out?;
+    let (x, y, w, h) = crop(sw, sh, t);
+    if w >= ow || h >= oh || w * oh != h * ow {
+        return None;
+    }
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    for row in src.chunks_exact(sw as usize * 3).skip(y).take(h as usize) {
+        rgb.extend_from_slice(&row[x * 3..(x + w as usize) * 3]);
+    }
+    Some((w, h, rgb))
+}
+
+pub fn apply(src: &[u8], sw: u32, sh: u32, t: &Transform) -> (u32, u32, Vec<u8>) {
+    if t.native() {
+        return (sw, sh, src.to_vec());
+    }
+    let (ow, oh) = t.out.unwrap_or((sw, sh));
+    let (crop_x, crop_y, cw0, ch0) = crop(sw, sh, t);
     let (dw, dh) = (ow & !1, oh & !1);
 
-    let dst = vec![0u8; (dw * dh * 3) as usize];
-    // sampling nearest com passo em ponto fixo 16.16
+    let mut dst = vec![0u8; (dw * dh * 3) as usize];
     let sx_step = ((cw0 as u64) << 16) / dw as u64;
     let sy_step = ((ch0 as u64) << 16) / dh as u64;
-    let mut dst_p = dst;
-    for dy in 0..dh as u64 {
-        let sy0 = crop_y as u64 + ((dy * sy_step) >> 16);
-        let srow = sy0 as usize * sw as usize * 3 + crop_x as usize * 3;
-        let drow = dy as usize * dw as usize * 3;
-        for dx in 0..dw as u64 {
-            let sx = ((dx * sx_step) >> 16) as usize * 3;
-            let d = drow + dx as usize * 3;
-            dst_p[d] = src[srow + sx];
-            dst_p[d + 1] = src[srow + sx + 1];
-            dst_p[d + 2] = src[srow + sx + 2];
-        }
-    }
-    (dw, dh, dst_p)
+    let offsets: Vec<_> = (0..dw as u64).map(|x| ((x * sx_step) >> 16) as usize * 3).collect();
+    dst.par_chunks_exact_mut(dw as usize * 3)
+        .enumerate()
+        .with_min_len(32)
+        .for_each(|(dy, output)| {
+            let sy = crop_y + ((dy as u64 * sy_step) >> 16) as usize;
+            let start = (sy * sw as usize + crop_x) * 3;
+            let row = &src[start..start + cw0 as usize * 3];
+            for (pixel, &offset) in output.chunks_exact_mut(3).zip(&offsets) {
+                pixel.copy_from_slice(&row[offset..offset + 3]);
+            }
+        });
+    (dw, dh, dst)
 }
 
 pub(super) fn fit_into(
@@ -121,6 +140,26 @@ pub(super) fn fit_into(
             pixel.copy_from_slice(&src[offset..offset + 3]);
         }
     }
+}
+
+#[test]
+fn preview_uses_camera_pixels_for_full_hd() {
+    let mut src = vec![0; 1056 * 704 * 3];
+    src[54 * 1056 * 3] = 99;
+    let transform = Transform { out: Some((1920, 1080)), ..Transform::default() };
+    let (w, h, rgb) = preview_crop(&src, 1056, 704, &transform).unwrap();
+    assert_eq!((w, h, rgb.len(), rgb[0]), (1056, 594, 1056 * 594 * 3, 99));
+    assert!(preview_crop(&src, 1056, 704, &Transform::default()).is_none());
+}
+
+#[test]
+fn scaling_preserves_pixel_order() {
+    let src = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    let transform = Transform { out: Some((4, 4)), ..Transform::default() };
+    let (_, _, dst) = apply(&src, 2, 2, &transform);
+    let top = [1, 2, 3, 1, 2, 3, 4, 5, 6, 4, 5, 6].repeat(2);
+    let bottom = [7, 8, 9, 7, 8, 9, 10, 11, 12, 10, 11, 12].repeat(2);
+    assert_eq!(dst, [top, bottom].concat());
 }
 
 #[test]

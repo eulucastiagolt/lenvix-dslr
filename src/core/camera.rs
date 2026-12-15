@@ -87,6 +87,7 @@ pub enum EngineCmd {
     SetVisibleControls(Vec<String>),
     /// Define se a GUI quer receber frames de preview (quando oculta/minimizada, desativa para economizar CPU/memória)
     SetGuiPreviewActive(bool),
+    PreviewTarget(PreviewTarget),
     /// Configura auto-suspensão do preview quando a janela perde foco ou é minimizada
     SetAutoSuspendPreview(bool),
     /// Configura idioma do aplicativo
@@ -107,8 +108,8 @@ pub enum EngineCmd {
 /// Eventos engine → GUI
 #[derive(Debug)]
 pub enum EngineEv {
-    /// novo frame (RGBA8) + fps medido (janela 2s)
-    Frame { w: u32, h: u32, rgba: Vec<u8>, measured_fps: f64 },
+    /// novo frame (RGB8) + fps medido (janela 2s)
+    Frame { w: u32, h: u32, rgb: Vec<u8>, measured_fps: f64 },
     /// estatísticas de stream quando a entrega de frames para a GUI está suspensa
     StreamStats { measured_fps: f64 },
     VideoSizes {
@@ -173,7 +174,7 @@ const CAM_ERR_LIMIT: u32 = 5;
 struct StandbyCache {
     w: u32,
     h: u32,
-    rgba: Vec<u8>,
+    rgb: Vec<u8>,
     eff: (u32, u32),
     yuyv: Vec<u8>,
 }
@@ -181,6 +182,19 @@ struct StandbyCache {
 /// card label do device virtual: "Lenvix (Canon EOS 4000D)"
 fn card_label(model: &str) -> String {
     format!("Lenvix ({model})")
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PreviewTarget(Arc<std::sync::Mutex<Option<(u32, u32, Vec<u8>)>>>);
+
+impl PreviewTarget {
+    pub fn take(&self) -> Option<(u32, u32, Vec<u8>)> {
+        self.0.lock().unwrap().take()
+    }
+
+    fn publish(&self, frame: (u32, u32, Vec<u8>)) {
+        self.0.lock().unwrap().replace(frame);
+    }
 }
 
 pub struct CameraEngine {
@@ -647,6 +661,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
     let mut use_gpu = saved.use_gpu;
     let mut keep_in_background = saved.keep_in_background;
     let mut gui_preview_active = headless.is_none();
+    let mut preview_target: Option<PreviewTarget> = None;
     let mut yuyv_buf: Vec<u8> = Vec::new();
     let mut fitted_rgb = Vec::new();
 
@@ -1096,7 +1111,11 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                     save_st(true, &current_settings!());
                     crate::core::log::log("INFO", &format!("controles visíveis atualizados: {} item(s)", visible_controls.len()));
                 }
+                EngineCmd::PreviewTarget(target) => preview_target = Some(target),
                 EngineCmd::SetGuiPreviewActive(active) => {
+                    if !active && let Some(target) = &preview_target {
+                        target.take();
+                    }
                     gui_preview_active = active;
                     crate::core::log::log("INFO", &format!("gui preview ativo: {active}"));
                 }
@@ -1320,11 +1339,9 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 want
             };
 
-            // gere/cache o frame standby (YUYV e RGBA)
+            // gere/cache o frame standby (YUYV e RGB)
             if standby.as_ref().is_none_or(|c| (c.w, c.h) != want || c.eff != eff) {
                 let rgb = yuv::pattern_rgb(want.0, want.1);
-                let mut rgba = Vec::with_capacity((want.0 * want.1 * 4) as usize);
-                yuv::rgb_to_rgba(&rgb, &mut rgba);
                 let yuyv = if eff == want {
                     yuv::rgb_to_yuyv(&rgb, want.0, want.1)
                 } else {
@@ -1334,7 +1351,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 standby = Some(StandbyCache {
                     w: want.0,
                     h: want.1,
-                    rgba,
+                    rgb,
                     eff,
                     yuyv,
                 });
@@ -1351,11 +1368,11 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
             };
 
             // 2. Alimenta a GUI apenas se o preview estiver ativo
-            if gui_preview_active {
-                send(ev_tx, EngineEv::Frame {
+            if gui_preview_active && ev_tx.is_empty() {
+                let _ = ev_tx.try_send(EngineEv::Frame {
                     w: cache.w,
                     h: cache.h,
-                    rgba: cache.rgba.clone(),
+                    rgb: cache.rgb.clone(),
                     measured_fps: f64::from(target_fps),
                 });
             }
@@ -1374,7 +1391,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
             // 3. Rate limiting monotônico (FR-06)
             let min = Duration::from_secs_f64(1.0 / f64::from(target_fps));
             if t0.elapsed() < min {
-                std::thread::sleep(min - t0.elapsed());
+                std::thread::sleep(min.saturating_sub(t0.elapsed()));
             }
             continue;
         }
@@ -1438,14 +1455,31 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 if mirror {
                     yuv::flip_rgb_h(&mut rgb, w0, h0);
                 }
+                let mut preview_sent = false;
+                if gui_preview_active
+                    && let Some(target) = &preview_target
+                    && vb_config.mode == crate::core::segmentation::BackgroundMode::Off
+                    && let Some(frame) = transform::preview_crop(&rgb, w0, h0, &transf)
+                {
+                    target.publish(frame);
+                    preview_sent = true;
+                    if !stream_needed {
+                        report_sizes(Some((w0, h0)), None, webcam_size(webcam_out.or(transf.out)));
+                        let period = Duration::from_secs_f64(1.0 / target_fps as f64);
+                        std::thread::sleep(period.saturating_sub(t0.elapsed()));
+                        continue;
+                    }
+                }
                 // zoom/pan/saída fake: crop-fill no aspecto da saída (GUI e master respeitam transf)
-                let (w, h, mut rgb) = transform::apply(&rgb, w0, h0, &transf);
+                let (w, h, mut rgb) = if transf.native() {
+                    (w0, h0, rgb)
+                } else {
+                    transform::apply(&rgb, w0, h0, &transf)
+                };
 
                 // Aplica efeitos de fundo virtual (Google Meet style: desfoque/imagem personalizada)
                 segmentation_engine.process_frame(w, h, &mut rgb, &vb_config);
 
-                let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                yuv::rgb_to_rgba(&rgb, &mut rgba);
 
                 // Gravação contínua de vídeo (FR-17b)
                 if let Some(rec) = recorder.as_mut() {
@@ -1523,14 +1557,14 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
 
                 // 6. frame → GUI (apenas se gui_preview_active; poupa alocações pesadas quando oculta)
                 if gui_preview_active {
-                    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                    yuv::rgb_to_rgba(&rgb, &mut rgba);
-                    if ev_tx
-                        .send_timeout(
-                            EngineEv::Frame { w, h, rgba, measured_fps },
-                            Duration::from_millis(250),
-                        )
-                        .is_err()
+                    if let Some(target) = &preview_target {
+                        if !preview_sent {
+                            target.publish((w, h, rgb));
+                        }
+                    } else if ev_tx.is_empty() && matches!(
+                        ev_tx.try_send(EngineEv::Frame { w, h, rgb, measured_fps }),
+                        Err(crossbeam_channel::TrySendError::Disconnected(_))
+                    )
                     {
                         if let Some(ref c) = cam {
                             set_camera_viewfinder(c, false);
@@ -1538,8 +1572,8 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                         settings::save(&current_settings!());
                         return Ok(()); // GUI saiu; fim
                     }
-                } else if stream_needed {
-                    send(ev_tx, EngineEv::StreamStats { measured_fps });
+                } else if stream_needed && ev_tx.is_empty() {
+                    let _ = ev_tx.try_send(EngineEv::StreamStats { measured_fps });
                 }
             }
             None => {

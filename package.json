@@ -1,6 +1,6 @@
 {
   "name": "lenvix",
-  "version": "1.0.14",
+  "version": "1.0.22",
   "description": "DSLR & mirrorless live preview and camera controls, with virtual webcam on Linux",
   "scripts": {
     "dev": "node scripts/dev.mjs",

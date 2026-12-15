@@ -2,6 +2,7 @@
 
 use crate::core::transform::{self, Transform};
 use std::sync::OnceLock;
+use rayon::prelude::*;
 
 const STANDBY_JPEG: &[u8] = include_bytes!("../../assets/standby.jpg");
 
@@ -30,30 +31,28 @@ pub fn rgb_to_yuyv_into(rgb: &[u8], w: u32, h: u32, out: &mut Vec<u8>) {
     if out.len() != target_len {
         out.resize(target_len, 0);
     }
-    for y in 0..h {
-        let row = (y * w * 3) as usize;
-        let out_row = (y * w * 2) as usize;
-        for x_pair in 0..(w / 2) as usize {
-            let px = row + x_pair * 6;
-            let out_idx = out_row + x_pair * 4;
-            let (r0, g0, b0) = (rgb[px] as i32, rgb[px + 1] as i32, rgb[px + 2] as i32);
-            let (r1, g1, b1) = (
-                rgb.get(px + 3).copied().unwrap_or(r0 as u8) as i32,
-                rgb.get(px + 4).copied().unwrap_or(g0 as u8) as i32,
-                rgb.get(px + 5).copied().unwrap_or(b0 as u8) as i32,
-            );
-            // Y por pixel
-            out[out_idx] = clamp8(((66 * r0 + 129 * g0 + 25 * b0 + 138) >> 8) + 16);
-            out[out_idx + 2] = clamp8(((66 * r1 + 129 * g1 + 25 * b1 + 138) >> 8) + 16);
-            // Croma: média dos dois pixels do par (4:2:2; linear ⇒ média exata).
-            // escala /256 (>>8): aritmética BT.601 padrão
-            let (r, g, b) = ((r0 + r1) / 2, (g0 + g1) / 2, (b0 + b1) / 2);
-            let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
-            let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
-            out[out_idx + 1] = clamp8(u);
-            out[out_idx + 3] = clamp8(v);
-        }
+    if w == 0 {
+        return;
     }
+    out.par_chunks_mut(w as usize * 2)
+        .with_min_len(32)
+        .zip(rgb.par_chunks(w as usize * 3))
+        .for_each(|(output, input)| {
+            for (pair, out) in input.chunks_exact(6).zip(output.chunks_exact_mut(4)) {
+                let (r0, g0, b0) = (pair[0] as i32, pair[1] as i32, pair[2] as i32);
+                let (r1, g1, b1) = (pair[3] as i32, pair[4] as i32, pair[5] as i32);
+                // Y por pixel
+                out[0] = clamp8(((66 * r0 + 129 * g0 + 25 * b0 + 138) >> 8) + 16);
+                out[2] = clamp8(((66 * r1 + 129 * g1 + 25 * b1 + 138) >> 8) + 16);
+                // Croma: média dos dois pixels do par (4:2:2; linear ⇒ média exata).
+                // escala /256 (>>8): aritmética BT.601 padrão
+                let (r, g, b) = ((r0 + r1) / 2, (g0 + g1) / 2, (b0 + b1) / 2);
+                let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+                let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+                out[1] = clamp8(u);
+                out[3] = clamp8(v);
+            }
+        });
 }
 
 /// RGB8 (interleaved) → YUYV 4:2:2 packed (BT.601, full→limited).
@@ -121,6 +120,13 @@ pub fn rgb_to_rgba(rgb: &[u8], out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_color_conversion_preserves_rows() {
+        let rgb = [0, 0, 0, 255, 255, 255, 255, 0, 0, 255, 0, 0].repeat(65);
+        let expected = [16, 128, 235, 128, 82, 90, 82, 240].repeat(65);
+        assert_eq!(rgb_to_yuyv(&rgb, 2, 130), expected);
+    }
 
     #[test]
     fn test_standby_pattern_dimensions() {

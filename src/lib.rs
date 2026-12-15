@@ -1,4 +1,5 @@
 pub mod core;
 pub mod gui;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
+#[cfg_attr(windows, path = "tray_windows.rs")]
 pub mod tray;

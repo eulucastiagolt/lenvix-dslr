@@ -24,6 +24,19 @@ enum RecorderBackend {
     Fallback { file: std::fs::File },
 }
 
+fn ffmpeg_command() -> Command {
+    let command = Command::new("ffmpeg");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut command = command;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        command
+    }
+    #[cfg(not(windows))]
+    command
+}
+
 impl VideoRecorder {
     pub fn start(
         dest_dir: &Path,
@@ -36,7 +49,7 @@ impl VideoRecorder {
         let _ = std::fs::create_dir_all(dest_dir);
         let now = file_timestamp();
 
-        let has_ffmpeg = Command::new("ffmpeg")
+        let has_ffmpeg = ffmpeg_command()
             .arg("-version")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -56,7 +69,7 @@ impl VideoRecorder {
             let path = dest_dir.join(format!("lenvix_video_{now}.{ext}"));
             let has_vaapi = cfg!(target_os = "linux") && use_gpu && Path::new("/dev/dri/renderD128").exists();
 
-            let mut cmd = Command::new("ffmpeg");
+            let mut cmd = ffmpeg_command();
             cmd.arg("-y")
                 .arg("-use_wallclock_as_timestamps")
                 .arg("1");
