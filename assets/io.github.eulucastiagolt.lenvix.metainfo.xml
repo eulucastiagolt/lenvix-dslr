@@ -27,6 +27,9 @@
     <binary>lenvix</binary>
   </provides>
   <releases>
+    <release version="1.0.23" date="2026-12-30">
+      <description><p>Restore the last native camera resolution for automatic virtual webcam output even before the camera connects.</p></description>
+    </release>
     <release version="1.0.22" date="2026-12-14">
       <description><p>Register the Windows virtual camera for all users during setup for compatibility with elevated applications.</p></description>
     </release>

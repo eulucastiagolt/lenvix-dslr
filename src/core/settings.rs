@@ -18,6 +18,7 @@ pub struct Settings {
     pub pan_x: i16,
     pub pan_y: i16,
     pub out: Option<(u32, u32)>,
+    pub last_native: Option<(u32, u32)>,
     pub webcam_out: Option<(u32, u32)>,
     pub autoconnect: bool,
     pub video_device: u32,
@@ -44,6 +45,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             fps: 30,
+            last_native: None,
             webcam_out: None,
             webcam: cfg!(target_os = "linux"),
             mirror: false,
@@ -102,8 +104,12 @@ pub fn path() -> PathBuf {
 }
 
 pub fn load() -> Settings {
+    load_from(path())
+}
+
+fn load_from(file: PathBuf) -> Settings {
     let mut s = Settings::default();
-    let Ok(txt) = std::fs::read_to_string(path()) else {
+    let Ok(txt) = std::fs::read_to_string(file) else {
         return s;
     };
     let mut ow: Option<u32> = None;
@@ -145,6 +151,11 @@ pub fn load() -> Settings {
                 if let Ok(p) = v.parse::<i16>() {
                     s.pan_y = p.clamp(-100, 100);
                 }
+            }
+            "last_native" => {
+                s.last_native = v.split_once('x').and_then(|(w, h)| {
+                    native_size(w.parse().ok()?, h.parse().ok()?)
+                });
             }
             "webcam_out" => {
                 s.webcam_out = v.split_once('x').and_then(|(w, h)| {
@@ -231,8 +242,15 @@ pub fn load() -> Settings {
     s
 }
 
+pub fn native_size(w: u32, h: u32) -> Option<(u32, u32)> {
+    ((64..=8192).contains(&w) && (64..=8192).contains(&h)).then_some((w & !1, h & !1))
+}
+
 pub fn save(s: &Settings) {
-    let dir = dir();
+    save_to(s, dir());
+}
+
+fn save_to(s: &Settings, dir: PathBuf) {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         crate::core::log::log("WARN", &format!("settings: mkdir {dir:?}: {e}"));
         return;
@@ -240,7 +258,7 @@ pub fn save(s: &Settings) {
     let txt = format!(
         "# lenvix — configurações do app (gerado automaticamente)\n\
          fps={}\nwebcam={}\nmirror={}\nzoom={:.3}\npan_x={}\npan_y={}\n\
-         out_w={}\nout_h={}\nwebcam_out={}\nautoconnect={}\nvideo_device={}\n\
+         out_w={}\nout_h={}\nwebcam_out={}\nlast_native={}\nautoconnect={}\nvideo_device={}\n\
          audio_source={}\nvideo_format={}\nvisible_controls={}\nlanguage={}\nauto_suspend_preview={}\n\
          background_mode={}\nblur_density={}\nbackground_image={}\nuse_gpu={}\n{}={}\n",
         s.fps,
@@ -252,6 +270,7 @@ pub fn save(s: &Settings) {
         s.out.map_or(0, |(w, _)| w),
         s.out.map_or(0, |(_, h)| h),
         s.webcam_out.map_or_else(|| "auto".to_owned(), |(w, h)| format!("{w}x{h}")),
+        s.last_native.map_or_else(String::new, |(w, h)| format!("{w}x{h}")),
         s.autoconnect,
         s.video_device,
         s.audio_source,
@@ -271,7 +290,26 @@ pub fn save(s: &Settings) {
         crate::core::log::log("WARN", &format!("settings: write {tmp:?}: {e}"));
         return;
     }
-    if let Err(e) = std::fs::rename(&tmp, path()) {
+    if let Err(e) = std::fs::rename(&tmp, dir.join("settings.conf")) {
         crate::core::log::log("WARN", &format!("settings: rename: {e}"));
+    }
+}
+
+#[test]
+fn restores_native_size_without_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.conf");
+    let mut s = Settings {
+        out: None,
+        last_native: Some((1056, 704)),
+        ..Settings::default()
+    };
+    for output in [None, Some((720, 1280))] {
+        s.webcam_out = output;
+        save_to(&s, dir.path().to_owned());
+        let restored = load_from(file.clone());
+        assert_eq!(restored.out, None);
+        assert_eq!(restored.webcam_out, output);
+        assert_eq!(restored.last_native, Some((1056, 704)));
     }
 }

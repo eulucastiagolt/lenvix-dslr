@@ -784,7 +784,7 @@ pub fn activate(app: &gtk4::Application) {
         .halign(Align::Start)
         .xalign(0.0)
         .build();
-    webcam_combo.set_tooltip_text(Some(&tr("Automatic uses the processing size when the webcam starts. Native defaults to 1920×1080.")));
+    webcam_combo.set_tooltip_text(Some(&tr("Automatic uses the processing size when the webcam starts. Native uses the last camera size, or 1920×1080 if unknown.")));
     for combo in [&out_combo, &webcam_combo] {
         combo.set_hexpand(true);
         combo.set_halign(Align::End);

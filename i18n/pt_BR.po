@@ -574,8 +574,8 @@ msgstr "Processamento"
 msgid "Virtual output"
 msgstr "Saída virtual"
 
-msgid "Automatic uses the processing size when the webcam starts. Native defaults to 1920×1080."
-msgstr "A opção automática usa a resolução de processamento ao ligar a webcam. No modo nativo, usa 1920×1080."
+msgid "Automatic uses the processing size when the webcam starts. Native uses the last camera size, or 1920×1080 if unknown."
+msgstr "A opção automática usa a resolução de processamento ao ligar a webcam. No modo nativo, usa a última resolução da câmera ou 1920×1080 se ela ainda for desconhecida."
 
 msgid "Active: {size}. Next activation: {next}."
 msgstr "Em uso: {size}. Ao religar: {next}."

@@ -577,7 +577,7 @@ msgstr ""
 msgid "Virtual output"
 msgstr ""
 
-msgid "Automatic uses the processing size when the webcam starts. Native defaults to 1920×1080."
+msgid "Automatic uses the processing size when the webcam starts. Native uses the last camera size, or 1920×1080 if unknown."
 msgstr ""
 
 msgid "Active: {size}. Next activation: {next}."

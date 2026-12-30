@@ -1,4 +1,10 @@
-# Lenvix v1.0.22 — Release Notes
+# Lenvix v1.0.23 — Release Notes
+
+Lenvix now remembers the last Live View resolution. With Native processing and Automatic virtual output, the standby screen uses that resolution even if you start Lenvix before connecting your camera. Until the first frame has been received, the fallback is 1920×1080. A fixed virtual output always takes priority. Restart the virtual webcam to apply a new size without changing an active stream.
+
+On Linux, `make build` also places the executable in `dist/lenvix` and preserves existing packages.
+
+## Earlier changes
 
 Lenvix 1.0.22 registers the Windows camera for all users with the installer so elevated OBS can discover it.
 

@@ -14,12 +14,14 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
 [ -n "$VERSION" ] || { echo "ERRO: versão não encontrada no Cargo.toml"; exit 1; }
 export LENVIX_VERSION="$VERSION"
 
-echo "==> 0. Limpando dist/ (sem artefatos de versões antigas)..."
-rm -rf "$ROOT/dist"
+if [ "${1-}" != "--binary-only" ]; then
+    rm -rf "$ROOT/dist"
+fi
 mkdir -p "$ROOT/dist"
 
 echo "==> 1. Compilando binário de release..."
 cargo build --release
+install -m755 target/release/lenvix dist/lenvix
 
 if [ "${1-}" = "--binary-only" ]; then
     exit 0

@@ -204,8 +204,12 @@ pub struct CameraEngine {
     stopping: Arc<AtomicBool>,
 }
 
-fn webcam_size(output: Option<(u32, u32)>) -> (u32, u32) {
-    let (w, h) = output.unwrap_or((1920, 1080));
+fn webcam_size(
+    output: Option<(u32, u32)>,
+    processing: Option<(u32, u32)>,
+    last_native: Option<(u32, u32)>,
+) -> (u32, u32) {
+    let (w, h) = output.or(processing).or(last_native).unwrap_or((1920, 1080));
     (w & !1, h & !1)
 }
 
@@ -583,8 +587,9 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
         pan_y: saved.pan_y,
         out: saved.out,
     };
+    let mut last_native = saved.last_native;
     let mut webcam_out = saved.webcam_out;
-    let mut active_size = webcam_size(webcam_out.or(transf.out));
+    let mut active_size = webcam_size(webcam_out, transf.out, last_native);
     let mut last_sizes = None;
     let mut report_sizes = |source, active, next| {
         let sizes = (source, active, next);
@@ -718,6 +723,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 pan_y: transf.pan_y,
                 out: transf.out,
                 webcam_out,
+                last_native,
                 autoconnect,
                 video_device,
                 audio_source: audio_source.clone(),
@@ -773,7 +779,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                     last_fmt_warn = None;
                     match (&on, &mut writer) {
                         (true, None) => {
-                            active_size = webcam_size(webcam_out.or(transf.out));
+                            active_size = webcam_size(webcam_out, transf.out, last_native);
                             let label = conn
                                 .as_ref()
                                 .map(|(m, _)| card_label(m))
@@ -1323,8 +1329,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
             }
 
             let t0 = Instant::now();
-            // standby: dims fake escolhidas > fallback 1080p (16:9 sempre!)
-            let want = webcam_size(transf.out);
+            let want = webcam_size(None, transf.out, last_native);
             let eff = if writer.is_some() {
                 resolve_out(
                     &mut writer,
@@ -1357,7 +1362,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 });
             }
 
-            report_sizes(None, writer.as_ref().map(|wr| wr.dims()), webcam_size(webcam_out.or(transf.out)));
+            report_sizes(None, writer.as_ref().map(|wr| wr.dims()), webcam_size(webcam_out, transf.out, last_native));
             let cache = standby.as_ref().unwrap();
 
             // 1. Alimenta o loopback (se webcam ligada)
@@ -1452,6 +1457,12 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
         // 3. decode MJPEG → RGB (zune-jpeg, puro Rust)
         match decode_rgb(&jpeg) {
             Some((w0, h0, mut rgb)) => {
+                if let Some(size) = settings::native_size(w0, h0)
+                    && last_native != Some(size)
+                {
+                    last_native = Some(size);
+                    save_st(true, &current_settings!());
+                }
                 if mirror {
                     yuv::flip_rgb_h(&mut rgb, w0, h0);
                 }
@@ -1464,7 +1475,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                     target.publish(frame);
                     preview_sent = true;
                     if !stream_needed {
-                        report_sizes(Some((w0, h0)), None, webcam_size(webcam_out.or(transf.out)));
+                        report_sizes(Some((w0, h0)), None, webcam_size(webcam_out, transf.out, last_native));
                         let period = Duration::from_secs_f64(1.0 / target_fps as f64);
                         std::thread::sleep(period.saturating_sub(t0.elapsed()));
                         continue;
@@ -1536,7 +1547,7 @@ fn run(ev_tx: &Sender<EngineEv>, cmd_rx: &Receiver<EngineCmd>, headless: Option<
                 report_sizes(
                     Some((w0, h0)),
                     writer.as_ref().map(|wr| wr.dims()),
-                    webcam_size(webcam_out.or(transf.out)),
+                    webcam_size(webcam_out, transf.out, last_native),
                 );
 
                 // 5. fps real (janela móvel de 2s)
@@ -1923,4 +1934,14 @@ fn decode_rgb(jpeg: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         Ok(rgb) => Some((w, h, rgb)),
         Err(_) => None,
     }
+}
+
+#[test]
+fn webcam_size_before_camera_connects() {
+    let native = Some((1056, 704));
+    let processing = Some((1280, 720));
+    assert_eq!(webcam_size(None, None, None), (1920, 1080));
+    assert_eq!(webcam_size(None, None, native), (1056, 704));
+    assert_eq!(webcam_size(None, processing, native), (1280, 720));
+    assert_eq!(webcam_size(Some((720, 1280)), processing, native), (720, 1280));
 }
